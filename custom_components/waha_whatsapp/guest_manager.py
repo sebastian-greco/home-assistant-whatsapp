@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from .api import WahaError
 from .const import (
     CONF_GUEST_GROUP_ENABLED,
     CONF_GUEST_GROUP_EXCLUDED_ADMIN_USER_IDS,
@@ -30,8 +31,9 @@ from .guest_admins import (
     async_guest_admin_preview,
     reviewed_admin_fingerprint,
 )
+from .guest_recovery import GuestRecovery
 from .guest_registry import GuestRegistry, MembershipChange, _jid
-from .guest_webhook import is_managed_group_signal, participant_hint
+from .guest_webhook import ParticipantHint, is_managed_group_signal, participant_hint
 
 MIN_GOWS_VERSION = (2026, 8, 2)
 MIN_REFRESH_SECONDS = 15.0
@@ -64,6 +66,7 @@ class GuestGroupManager:
         preview_provider: Callable[
             [Any, Any], Awaitable[GuestAdminPreview]
         ] = async_guest_admin_preview,
+        schedule: Callable | None = None,
         publish: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self._hass = hass
@@ -75,20 +78,36 @@ class GuestGroupManager:
         self._lock = asyncio.Lock()
         self._last_refresh = 0.0
         self._events_available = True
+        self._stopping = False
+        self.recovery = GuestRecovery(schedule or self._schedule, self._async_retry)
         self.failure_reason: str | None = None
+
+    def _schedule(self, seconds: int, callback: Callable) -> Callable[[], None]:
+        from homeassistant.helpers.event import async_call_later
+
+        return async_call_later(self._hass, seconds, callback)
+
+    async def async_stop(self, _event: Any = None) -> None:
+        """Fence new callbacks and drain any in-flight reconciliation on unload."""
+        self._stopping = True
+        self.recovery.cancel()
+        async with self._lock:
+            self.registry.suspend()
 
     def _default_publish(self, event: dict[str, Any]) -> None:
         self._hass.bus.async_fire(EVENT_WAHA_WHATSAPP, event)
 
     def _enabled(self) -> bool:
         return (
-            self._events_available
+            not self._stopping
+            and self._events_available
             and self._entry.options.get(CONF_GUEST_GROUP_ENABLED) is True
         )
 
     def disable_events(self, reason: str) -> None:
         """Fail closed if the required guest webhook cannot be registered."""
         self._events_available = False
+        self.recovery.cancel()
         self.suspend(reason)
 
     async def _prerequisites(self) -> str:
@@ -367,6 +386,7 @@ class GuestGroupManager:
         *,
         event_hints: Iterable[Mapping[str, Any]] = (),
         force: bool = False,
+        participant_change: ParticipantHint | None = None,
     ) -> dict[str, Any]:
         """Read exact group and publish only persisted changes.
 
@@ -382,8 +402,14 @@ class GuestGroupManager:
         hints = tuple(event_hints)
         requested_at = time.monotonic()
         async with self._lock:
+            if not self._enabled():
+                return self.snapshot()
             now = time.monotonic()
-            if not hints and self._last_refresh >= requested_at:
+            if participant_change:
+                self.recovery.observe(
+                    participant_change, self.registry.membership_history()
+                )
+            elif not hints and self._last_refresh >= requested_at:
                 return self.snapshot()
             if (
                 not force
@@ -391,43 +417,87 @@ class GuestGroupManager:
                 and now - self._last_refresh < MIN_REFRESH_SECONDS
             ):
                 return self.snapshot()
-            self.registry.suspend()
-            try:
-                account = await self._prerequisites()
-                if not self.registry.account_matches(account):
-                    raise GuestGroupError("bot_account_changed")
-                hosts = await self._reviewed_hosts()
-                group_jid = self.registry.saved_group_jid
-                if group_jid is None:
-                    raise GuestGroupError("group_not_saved")
-                await self._client.async_get_group(group_jid)
-                security = await self._client.async_get_group_security(group_jid)
-                roster = await self._client.async_get_group_participants(group_jid)
-                if security != SECURE_SETTINGS:
-                    raise GuestGroupError("unsafe_group_settings")
-                if not self._bot_is_admin(roster, account):
-                    raise GuestGroupError("bot_admin_unconfirmed")
-                if not all(self._host_is_admin(roster, host) for host in hosts):
-                    raise GuestGroupError("admin_role_drift")
-                if self._unexpected_admin(roster, account, hosts):
-                    raise GuestGroupError("unexpected_group_admin")
-                if self.registry.snapshot()["provisioning_status"] == "suspended":
-                    await self.registry.async_set_provisioning_status("ready")
-                elif self.registry.snapshot()["provisioning_status"] != "ready":
-                    raise GuestGroupError("group_not_ready")
-                await self._reconcile_roster(roster, account, security, hints)
-                self._last_refresh = now
-                self.failure_reason = None
-            except Exception as err:
-                self.registry.suspend()
-                self.failure_reason = (
-                    err.reason
-                    if isinstance(err, GuestGroupError)
-                    else "guest_group_unavailable"
-                )
-                if self.registry.provisioning_status in ("ready", "suspended"):
-                    await self.registry.async_set_provisioning_status("suspended")
+            await self._async_read_locked(hints)
+            if self._enabled():
+                self.recovery.schedule()
             return self.snapshot()
+
+    async def _async_retry(self, token: object) -> None:
+        """Retry outside the webhook request, with one session-wide refresh budget."""
+        async with self._lock:
+            if not self._enabled() or not self.recovery.start_retry(token):
+                return
+            verified = await self._async_read_locked(())
+            if verified and self._enabled() and self.recovery.claim_refresh():
+                try:
+                    await self._client.async_refresh_groups()
+                except WahaError:
+                    self.recovery.warn(failed=True)
+                else:
+                    if self._enabled():
+                        await self._async_read_locked(())
+                        if self.recovery.pending:
+                            self.recovery.warn(failed=False)
+            if self._enabled():
+                self.recovery.schedule()
+
+    async def _async_read_locked(self, hints: Iterable[Mapping[str, Any]]) -> bool:
+        """Check the account and group again on every read, including retries."""
+        started = time.monotonic()
+        self.registry.suspend()
+        try:
+            account = await self._prerequisites()
+            if not self.registry.account_matches(account):
+                raise GuestGroupError("bot_account_changed")
+            hosts = await self._reviewed_hosts()
+            group_jid = self.registry.saved_group_jid
+            if group_jid is None:
+                raise GuestGroupError("group_not_saved")
+            await self._client.async_get_group(group_jid)
+            security = await self._client.async_get_group_security(group_jid)
+            roster = await self._client.async_get_group_participants(group_jid)
+            if security != SECURE_SETTINGS:
+                raise GuestGroupError("unsafe_group_settings")
+            if not self._bot_is_admin(roster, account):
+                raise GuestGroupError("bot_admin_unconfirmed")
+            if not all(self._host_is_admin(roster, host) for host in hosts):
+                raise GuestGroupError("admin_role_drift")
+            if self._unexpected_admin(roster, account, hosts):
+                raise GuestGroupError("unexpected_group_admin")
+            if self.registry.snapshot()["provisioning_status"] == "suspended":
+                await self.registry.async_set_provisioning_status("ready")
+            elif self.registry.snapshot()["provisioning_status"] != "ready":
+                raise GuestGroupError("group_not_ready")
+            await self._reconcile_roster(roster, account, security, hints)
+            self._last_refresh = started
+            self.failure_reason = None
+            if self.recovery.pending:
+                # A roster can teach us a PN/LID mapping after the webhook.
+                # Apply that verified mapping on every subsequent comparison.
+                known = self.registry.membership_history()
+                roles = {}
+                for item in roster:
+                    if item.role != "left":
+                        for alias in self._aliases(item):
+                            roles[alias] = item.role
+                            if alias in known:
+                                roles.update(dict.fromkeys(known[alias][0], item.role))
+                self.recovery.compare(roles)
+                if self.recovery.uncertain_departure:
+                    self.suspend("guest_departure_unconfirmed")
+            if self.recovery.departure_overflow:
+                self.suspend("guest_departure_overflow")
+            return True
+        except Exception as err:
+            self.registry.suspend()
+            self.failure_reason = (
+                err.reason
+                if isinstance(err, GuestGroupError)
+                else "guest_group_unavailable"
+            )
+            if self.registry.provisioning_status in ("ready", "suspended"):
+                await self.registry.async_set_provisioning_status("suspended")
+            return False
 
     async def _reconcile_roster(
         self,
@@ -565,6 +635,21 @@ class GuestGroupManager:
             raise GuestGroupError("group_send_unavailable")
         return await self._client.async_send_group_text(destination, text)
 
+    async def async_handle_session_status(self, data: Mapping[str, Any]) -> str | None:
+        """A WORKING notification can be the first callback after a missed outage."""
+        payload = data.get("payload")
+        if (
+            self._enabled()
+            and data.get("event") == "session.status"
+            and data.get("session") == self._client.session_name
+            and isinstance(payload, Mapping)
+            and payload.get("status") == SESSION_STATUS_WORKING
+        ):
+            result = await self.async_reconcile(force=True)
+            if result["ready"]:
+                return self.registry.bound_account_jid
+        return None
+
     async def async_handle_webhook(self, data: Mapping[str, Any]) -> bool:
         """Reconcile an already-authenticated change for the exact saved group.
 
@@ -592,7 +677,9 @@ class GuestGroupManager:
                 for alias in aliases
                 if hint.occurred_at is not None
             )
-            await self.async_reconcile(event_hints=event_hints, force=True)
+            await self.async_reconcile(
+                event_hints=event_hints, force=True, participant_change=hint
+            )
             return True
         if is_managed_group_signal(data, session=session, group_jid=group_jid):
             await self.async_reconcile(force=True)

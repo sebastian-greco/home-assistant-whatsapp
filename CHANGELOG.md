@@ -5,6 +5,18 @@ All notable changes are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.10.5] - 2026-12-23
+
+### Fixed
+
+- Retry delayed managed guest-group membership changes after two seconds.
+  If the roster still disagrees, request a rate-limited WAHA group cache
+  refresh and retry with increasing delays. Pause guest routing during
+  an unresolved departure and expose redacted recovery counters.
+- Check membership on WAHA reconnect and use a 30-minute fallback for
+  missed callbacks. See [guest group recovery](docs/GUEST_GROUPS.md#when-membership-changes).
+  Existing automations and the HAOS app need no changes.
+
 ## [1.10.4] - 2026-12-23
 
 ### Security

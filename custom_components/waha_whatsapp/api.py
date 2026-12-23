@@ -290,6 +290,14 @@ class WahaClient:
             raise WahaResponseError("WAHA did not return a valid group ID")
         return group_id
 
+    async def async_refresh_groups(self) -> None:
+        """Ask WAHA to refresh this session's group cache from WhatsApp."""
+        data = await self._request(
+            "POST", f"/api/{quote(self.session_name, safe='')}/groups/refresh"
+        )
+        if not isinstance(data, dict) or data.get("success") is not True:
+            raise WahaResponseError("WAHA did not confirm group refresh")
+
     async def async_get_group(self, group_id: str) -> dict[str, Any]:
         """Read the exact saved group, without searching by its mutable name."""
         data = await self._request("GET", self._group_path(group_id))

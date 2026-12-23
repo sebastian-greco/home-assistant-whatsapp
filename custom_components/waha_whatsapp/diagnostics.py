@@ -57,6 +57,7 @@ async def async_get_config_entry_diagnostics(
             else {"enabled": False}
         ),
         "managed_guest_group": {
+            "recovery": entry.runtime_data.guest_manager.recovery.diagnostics,
             "ready": guest["ready"],
             "confirmed": guest["confirmed"],
             "provisioning_status": guest["provisioning_status"],

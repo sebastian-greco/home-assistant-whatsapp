@@ -121,6 +121,27 @@ participants or otherwise write group settings. Check `ready`, `confirmed`,
 proof that the group is empty. Details and current edge cases are in the
 [API reference](GUEST_GROUP_API.md).
 
+## When membership changes
+
+Starting with integration 1.10.5, a participant change triggers an immediate
+roster check. If WAHA still shows the old list, the integration checks again
+after two seconds. It can then ask WAHA to refresh its group cache and retry
+with longer delays. Leave the integration running while it recovers. No new
+automations or app update are required.
+
+The integration checks the roster when WAHA reports `WORKING` after a
+reconnect and every 30 minutes as a fallback for missed callbacks. A join
+request alone never counts as a join. If WAHA still lists someone who
+reportedly left, guest routing pauses while the departure is unresolved.
+Individual contact notifications remain available.
+
+If a change seems missing, check **Download diagnostics** under
+**Settings → Devices & services → WAHA WhatsApp**. The
+`managed_guest_group.recovery` section shows pending participants, whether
+a retry is scheduled, and counters for refresh attempts, failures and
+exhausted retries. See [recovery timing](GUEST_GROUP_API.md#roster-recovery)
+and the [troubleshooting checklist](GUEST_GROUP_HA_TEST.md#troubleshooting-and-evidence).
+
 ## Disable, availability, and recovery
 
 Turning off **Enable managed guest group** disables guest events and routing

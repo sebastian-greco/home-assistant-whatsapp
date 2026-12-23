@@ -87,7 +87,7 @@ def participant_hint(
     # time is missing, stale, or implausibly future-dated. It cannot then
     # authoritatively time a membership transition.
     now = time.time()
-    if timestamp is None or not now - 3600 <= timestamp <= now + 300:
+    if timestamp is None or not now - 3600 <= timestamp <= now:
         timestamp = None
     return ParticipantHint(event_id, group_jid, change_type, timestamp, tuple(changed))
 

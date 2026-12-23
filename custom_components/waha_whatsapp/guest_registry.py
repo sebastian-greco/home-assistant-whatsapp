@@ -616,6 +616,19 @@ class GuestRegistry:
             if participant_id not in retained:
                 del data["participants"][participant_id]
 
+    def membership_history(self) -> dict[str, tuple[frozenset[str], float]]:
+        """Index verified aliases by their latest recorded join or departure."""
+        latest: dict[str, float] = {}
+        for member in self._data["memberships"].values():
+            pid = member["participant_id"]
+            changed_at = member["ended_at"] or member["started_at"]
+            latest[pid] = max(latest.get(pid, 0), changed_at)
+        known = {}
+        for pid, changed_at in latest.items():
+            aliases = frozenset(self._data["participants"][pid]["aliases"])
+            known.update(dict.fromkeys(aliases, (aliases, changed_at)))
+        return known
+
     def resolve_member(
         self, alias: str, *, occurred_at: float | None = None
     ) -> dict[str, Any] | None:
