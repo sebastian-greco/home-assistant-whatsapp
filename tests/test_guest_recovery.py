@@ -362,3 +362,131 @@ async def test_fallback_is_read_only_and_registered_for_thirty_minutes(env):
     assert event["source"] == "reconciliation"
     env.client.async_refresh_groups.assert_not_awaited()
     assert env.client.writes == []
+
+
+async def test_two_callbacks_predating_first_read_recover_independently(env):
+    other = "1234567@c.us"
+    first = change()
+    second = change(user=other, event_id="join-2")
+    await env.manager.async_handle_webhook(first)
+    add_guest(env.client)
+    await env.manager.async_handle_webhook(second)
+    assert len(env.events) == 1
+    assert env.manager.recovery.diagnostics["pending_participants"] == 1
+    add_guest(env.client, other)
+    await env.timer.fire()
+    assert len(env.events) == 2
+    assert not env.manager.recovery.pending
+    env.client.async_refresh_groups.assert_not_awaited()
+
+
+async def test_leave_in_same_burst_as_join_keeps_old_route_suspended(env):
+    add_guest(env.client)
+    await env.manager.async_reconcile(force=True)
+    old_route = env.events[0]["membership"]["direct_conversation_id"]
+    other = "1234567@c.us"
+    joined = change(user=other)
+    left = change("leave", event_id="left")
+    add_guest(env.client, other)
+    await env.manager.async_handle_webhook(joined)
+    await env.manager.async_handle_webhook(left)
+    assert not env.manager.snapshot()["ready"]
+    assert env.manager.registry.resolve_route(old_route) is None
+    assert not await env.manager.async_verify_guest_destination(GUEST)
+    assert env.timer.delays == [2]
+    env.client.roster = [row for row in env.client.roster if row.id != GUEST]
+    await env.timer.fire()
+    assert env.manager.snapshot()["ready"]
+    assert env.events[-1]["type"] == "group.participant.left"
+
+
+async def test_leave_tracks_alias_first_learned_after_callback(env):
+    add_guest(env.client)
+    await env.manager.async_reconcile(force=True)
+    guest = env.client.roster[-1]
+    guest.id, guest.pn = "1234@lid", GUEST
+    await env.manager.async_handle_webhook(change("leave"))
+    guest.pn = None
+    await env.timer.fire()
+    env.client.async_refresh_groups.assert_awaited_once_with()
+    assert not env.manager.snapshot()["ready"]
+    assert env.manager.recovery.uncertain_departure
+    assert env.timer.delays == [2, 5]
+    env.client.roster.remove(guest)
+    await env.timer.fire()
+    assert env.manager.snapshot()["ready"]
+    assert env.events[-1]["type"] == "group.participant.left"
+
+
+async def test_whole_second_leave_wins_over_tied_join_and_later_role_change(env):
+    add_guest(env.client)
+    await env.manager.async_reconcile(force=True)
+    observed = env.manager.snapshot()["observed_at"]
+    left = change("leave", event_id="left")
+    left["payload"]["timestamp"] = int(observed)
+    await env.manager.async_handle_webhook(left)
+    assert not env.manager.snapshot()["ready"]
+    tied = change()
+    tied["payload"]["timestamp"] = int(observed)
+    await env.manager.async_handle_webhook(tied)
+    await env.manager.async_handle_webhook(change("demote", event_id="demotion"))
+    assert not env.manager.snapshot()["ready"]
+    assert env.timer.delays == [2]
+    env.client.roster.pop()
+    await env.timer.fire()
+    assert env.events[-1]["type"] == "group.participant.left"
+    assert env.manager.snapshot()["ready"]
+
+
+async def test_future_timestamp_does_not_suspend_a_verified_roster(env):
+    callback = change()
+    callback["payload"]["timestamp"] += 30
+    add_guest(env.client)
+    await env.manager.async_handle_webhook(callback)
+    assert env.manager.snapshot()["ready"]
+    assert env.events[0]["source"] == "reconciliation"
+    assert env.events[0]["occurred_at"] is None
+
+
+async def test_full_join_queue_prioritizes_a_real_departure(env):
+    add_guest(env.client)
+    await env.manager.async_reconcile(force=True)
+    old_route = env.events[0]["membership"]["direct_conversation_id"]
+    many = change()
+    many["payload"]["participants"] = [
+        {"id": f"{i + 1}@c.us", "role": "participant"}
+        for i in range(recovery.MAX_CHANGED_PARTICIPANTS)
+    ]
+    await env.manager.async_handle_webhook(many)
+    await env.manager.async_handle_webhook(change("leave", event_id="left"))
+    assert not env.manager.snapshot()["ready"]
+    assert env.manager.registry.resolve_route(old_route) is None
+    assert env.manager.recovery.uncertain_departure
+    assert not env.manager.recovery.departure_overflow
+    env.client.roster.pop()
+    await env.timer.fire()
+    assert env.manager.snapshot()["ready"]
+    assert env.events[-1]["type"] == "group.participant.left"
+
+
+async def test_overflow_of_departures_keeps_routing_off_until_reload(env, monkeypatch):
+    monkeypatch.setattr(recovery, "MAX_CHANGED_PARTICIPANTS", 1)
+    other = "1234567@c.us"
+    add_guest(env.client)
+    add_guest(env.client, other)
+    await env.manager.async_reconcile(force=True)
+    await env.manager.async_handle_webhook(change("leave", event_id="left-1"))
+    await env.manager.async_handle_webhook(
+        change("leave", event_id="left-2", user=other)
+    )
+    assert env.manager.recovery.diagnostics["departure_overflow"]
+    env.client.roster.pop()
+    env.client.roster.pop()
+    await env.timer.fire()
+    assert not env.manager.snapshot()["ready"]
+    assert env.manager.failure_reason == "guest_departure_overflow"
+    assert not (await env.manager.async_reconcile(force=True))["ready"]
+    await env.manager.async_stop()
+    resumed, _, _, _ = make_manager(env.client, env.store)
+    assert (await resumed.async_setup())["ready"]
+    assert env.client.writes == []

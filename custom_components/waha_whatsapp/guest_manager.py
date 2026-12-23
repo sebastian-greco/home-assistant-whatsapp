@@ -407,9 +407,7 @@ class GuestGroupManager:
             now = time.monotonic()
             if participant_change:
                 self.recovery.observe(
-                    participant_change,
-                    self.registry.active_aliases(),
-                    self.registry.snapshot()["observed_at"],
+                    participant_change, self.registry.membership_history()
                 )
             elif not hints and self._last_refresh >= requested_at:
                 return self.snapshot()
@@ -474,13 +472,21 @@ class GuestGroupManager:
             self._last_refresh = started
             self.failure_reason = None
             if self.recovery.pending:
+                # A roster can teach us a PN/LID mapping after the webhook.
+                # Apply that verified mapping on every subsequent comparison.
+                known = self.registry.membership_history()
                 roles = {}
                 for item in roster:
                     if item.role != "left":
-                        roles.update(dict.fromkeys(self._aliases(item), item.role))
+                        for alias in self._aliases(item):
+                            roles[alias] = item.role
+                            if alias in known:
+                                roles.update(dict.fromkeys(known[alias][0], item.role))
                 self.recovery.compare(roles)
                 if self.recovery.uncertain_departure:
                     self.suspend("guest_departure_unconfirmed")
+            if self.recovery.departure_overflow:
+                self.suspend("guest_departure_overflow")
             return True
         except Exception as err:
             self.registry.suspend()
@@ -669,7 +675,7 @@ class GuestGroupManager:
                     "occurred_at": hint.occurred_at,
                 }
                 for alias in aliases
-                if hint.occurred_at is not None
+                if hint.occurred_at is not None and hint.occurred_at <= time.time()
             )
             await self.async_reconcile(
                 event_hints=event_hints, force=True, participant_change=hint

@@ -15,6 +15,13 @@ RETRY_DELAYS = (2, 5, 15, 45, 120)
 REFRESH_COOLDOWN = 120
 
 
+def _older(timestamp: float, other: float) -> bool:
+    """Whole-second timestamps cannot order changes within the same second."""
+    if timestamp == int(timestamp) or other == int(other):
+        return int(timestamp) < int(other)
+    return timestamp < other
+
+
 class GuestRecovery:
     """Coalesce checks for one entry. Only verified reads confirm changes."""
 
@@ -27,10 +34,11 @@ class GuestRecovery:
         self._next_refresh = 0.0
         self._refreshed = False
         self._seen: dict[str, None] = {}
-        self._pending: dict[frozenset[str], str] = {}
+        self._pending: dict[frozenset[str], tuple[str, float]] = {}
         self._refreshes = 0
         self._failures = 0
         self._exhausted = 0
+        self.departure_overflow = False
 
     @property
     def diagnostics(self) -> dict[str, Any]:
@@ -40,13 +48,29 @@ class GuestRecovery:
             "refresh_attempts": self._refreshes,
             "refresh_failures": self._failures,
             "exhausted": self._exhausted,
+            "departure_overflow": self.departure_overflow,
         }
+
+    def _make_room(self, change: str) -> bool:
+        """Prefer departures and fail closed if even those exceed capacity."""
+        if len(self._pending) < MAX_CHANGED_PARTICIPANTS:
+            return True
+        if change == "leave":
+            evict = next(
+                (key for key, (kind, _) in self._pending.items() if kind != "leave"),
+                None,
+            )
+            if evict is not None:
+                del self._pending[evict]
+                return True
+            self.departure_overflow = True
+        _LOGGER.warning("Managed group recovery queue full")
+        return False
 
     def observe(
         self,
         hint: ParticipantHint,
-        known: dict[str, frozenset[str]],
-        observed_at: float | None,
+        known: dict[str, tuple[frozenset[str], float]],
     ) -> None:
         """Track expected changes privately, never as membership evidence."""
         if hint.event_id in self._seen:
@@ -54,32 +78,45 @@ class GuestRecovery:
         self._seen[hint.event_id] = None
         if len(self._seen) > 512:
             del self._seen[next(iter(self._seen))]
-        # Always read the current roster, but don't let a historical callback
-        # supersede a later verified state or a pending departure.
-        if hint.occurred_at is None or (
-            observed_at is not None and hint.occurred_at < observed_at
-        ):
+        # An unrelated read may finish between two simultaneous callbacks.
+        # Order hints only against the same participant's changes.
+        if hint.occurred_at is None:
             return
+        added = False
         for pair in hint.participants:
             aliases = frozenset(
                 jid.replace("@s.whatsapp.net", "@c.us") for jid in pair if jid
             )
-            aliases = aliases.union(*(known.get(a, ()) for a in aliases))
-            for old in tuple(self._pending):
-                if not aliases.isdisjoint(old):
-                    del self._pending[old]
-            if len(self._pending) >= MAX_CHANGED_PARTICIPANTS:
-                _LOGGER.warning("Managed group recovery queue full")
+            previous = [known[a] for a in aliases if a in known]
+            if any(_older(hint.occurred_at, changed) for _, changed in previous):
+                continue
+            aliases = aliases.union(*(group for group, _ in previous))
+            overlap = [old for old in self._pending if not aliases.isdisjoint(old)]
+            if any(
+                _older(hint.occurred_at, when)
+                or (
+                    kind == "leave"
+                    and (
+                        hint.change_type != "join" or not _older(when, hint.occurred_at)
+                    )
+                )
+                for kind, when in (self._pending[old] for old in overlap)
+            ):
+                continue
+            for old in overlap:
+                del self._pending[old]
+            if not self._make_room(hint.change_type):
                 break
-            self._pending[aliases] = hint.change_type
+            self._pending[aliases] = (hint.change_type, hint.occurred_at)
+            added = True
         # A new change during backoff deserves its own short retry. Leave an
         # already imminent first check in place even during a webhook burst.
-        if self._attempt:
+        if added and self._attempt:
             self.cancel()
 
     def compare(self, roles: dict[str, str]) -> None:
         """Drop satisfied expectations after a verified, persisted read."""
-        for aliases, change in tuple(self._pending.items()):
+        for aliases, (change, _) in tuple(self._pending.items()):
             active = {roles[a] for a in aliases if a in roles}
             if (
                 (change == "join" and active)
@@ -97,7 +134,7 @@ class GuestRecovery:
 
     @property
     def uncertain_departure(self) -> bool:
-        return "leave" in self._pending.values()
+        return any(change == "leave" for change, _ in self._pending.values())
 
     def cancel(self) -> None:
         if self._cancel is not None:
@@ -115,6 +152,12 @@ class GuestRecovery:
                 "Managed group change still unconfirmed after retries. "
                 "Check the WAHA roster and managed guest group diagnostics"
             )
+            # Only unresolved departures must continue to block routing.
+            self._pending = {
+                key: value
+                for key, value in self._pending.items()
+                if value[0] == "leave"
+            }
             self._attempt += 1
         if self._attempt >= len(RETRY_DELAYS):
             return

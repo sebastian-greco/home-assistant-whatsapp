@@ -181,6 +181,7 @@ or closed counts. Common reasons include:
 | `unexpected_group_admin` | Remove or demote the unreviewed admin in WhatsApp, or review their HA mapping if they are an intended administrator; then wait for re-verification. |
 | `guest_webhook_unavailable` | Confirm the private WAHA webhook is healthy and the external server accepts the required events. |
 | `guest_departure_unconfirmed` | Compare the roster in WhatsApp with WAHA. Check the recovery counters and wait for confirmation before using guest routes. |
+| `guest_departure_overflow` | More departures arrived than the integration could track. Keep access automations paused. Verify the full WAHA roster matches WhatsApp before reloading the integration. Check the resulting membership snapshot before resuming. |
 | `group_create_outcome_unknown` | Stop; do not retry creation. Use reviewed recovery if available or ask the maintainer. |
 | `guest_registry_unavailable` | Do not toggle/reinstall or create a replacement group. Restore matching integration data from a trusted backup or contact the maintainer. |
 
