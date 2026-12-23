@@ -1,7 +1,7 @@
 configuration:
   api_key:
     name: API key
-    description: A random secret of at least 16 characters used by WAHA and the future Home Assistant integration.
+    description: A random secret of at least 16 characters used by WAHA and the WAHA WhatsApp integration.
   session_name:
     name: Session name
     description: Stable internal name for the single household WhatsApp session.
@@ -10,7 +10,7 @@ configuration:
     description: Name shown in WhatsApp under Linked devices.
   auto_create_session:
     name: Create session automatically
-    description: Create and start the configured session when WAHA is first installed.
+    description: Create and start the configured session if it is missing.
   log_level:
     name: Log level
     description: Use debug only temporarily because it produces significantly more output.

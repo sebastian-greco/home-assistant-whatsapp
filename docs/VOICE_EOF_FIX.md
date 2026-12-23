@@ -1,7 +1,8 @@
 # Inbound voice-note EOF compatibility fix
 
-Integration source 1.8.1 fixes a transport rejection in released 1.8.0. The
-app remains at 0.2.4 and the digest-pinned engine remains GOWS 2026.9.1.
+Integration 1.8.1 fixed a transport rejection in 1.8.0. The tests below
+used app 0.2.4 and GOWS 2026.9.1. For current requirements, see the
+[media guide](MEDIA_API.md#enablement-and-requirements).
 There are no new credentials, public fields, services, options or dependencies.
 
 ## Cause and bounded change
@@ -80,12 +81,13 @@ The authenticated synthetic HTTP case includes five pages and 35 complete
 packets, matching the reported structure. Full HTTP/Node tests used local
 test listeners; they made no connection to a live HA or WhatsApp session.
 
-Once integration 1.8.1 is published, the owning HA session should:
+## Verify the fix on a current installation
 
 1. Update **WAHA WhatsApp** through the supported HACS flow and perform its
    required reload/restart. This source task does neither on a live server.
-2. Keep app 0.2.4 and `download_media: false`. Do not change the engine, enable
-   all-chat downloads or modify the external transcriber for this fix.
+2. Keep `download_media: false`. Use a working session and the
+   [current app upgrade instructions](../waha/DOCS.md#upgrade-the-app)
+   if WhatsApp rejects the bundled client.
 3. Verify scoped `get_media` and the authenticated binary GET using a fresh
    observed voice note, including matching size/digest. References from an
    earlier failure may already have reached their fixed one-hour expiry.

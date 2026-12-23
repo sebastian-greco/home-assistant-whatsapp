@@ -134,7 +134,7 @@ rewrites.
 
 Publish the tested HACS integration as v1.4.0 so it can be installed for a
 trial on the current HAOS app and its pinned GOWS engine. Run the
-[HAOS verification checklist](V1_4_0_HA_TEST.md) after updating. If the
+[HAOS verification checklist](VERIFY.md) after updating. If the
 poll regression or text/reaction round-trips fail, issue a focused fix release.
 This plan does not require a new HAOS app release unless the trial reveals an
 app-level configuration or media limitation.

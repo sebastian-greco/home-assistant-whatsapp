@@ -18,26 +18,48 @@ runtime image changes; documentation-only edits do not require a bump.
 
 1. Update the integration and/or app versions in all matching metadata files.
 2. Update the root and/or app changelog.
-3. Run the validation commands from `README.md`.
+3. Run the [validation commands](README.md#versions-and-development).
 4. Commit and push to `main`, then wait for all validation and image builds.
-5. Publish the app tag first when both deliverables changed:
+5. For an app release, set `APP_VERSION` to the new version without its tag
+   prefix. When releasing both components, publish the app tag first.
 
    ```bash
-   git tag -a waha-v0.2.0 -m "Release WAHA app 0.2.0"
-   git push origin waha-v0.2.0
+   uv run python scripts/check_version.py "waha-v${APP_VERSION:?}" &&
+     git tag -a "waha-v$APP_VERSION" -m "Release WAHA app $APP_VERSION" &&
+     git push origin "waha-v$APP_VERSION"
    ```
 
-6. Publish the HACS integration tag last so it remains GitHub's latest release:
+6. For an integration release, set `INTEGRATION_VERSION` to its new version
+   without the prefix and publish the HACS tag.
 
    ```bash
-   git tag -a v1.0.0 -m "Release WAHA WhatsApp 1.0.0"
-   git push origin v1.0.0
+   uv run python scripts/check_version.py "v${INTEGRATION_VERSION:?}" &&
+     git tag -a "v$INTEGRATION_VERSION" -m "Release WAHA WhatsApp $INTEGRATION_VERSION" &&
+     git push origin "v$INTEGRATION_VERSION"
    ```
 
 The release workflow verifies each tag against the appropriate version file
 before creating the GitHub release.
 
-## Media transport 1.8.0 preparation
+## App smoke test
+
+Before app image publication, CI must build the image and pass an isolated,
+unlinked Docker-session startup and configuration-persistence smoke test. Do
+not use a linked account or HA data for that test. Run
+`node scripts/smoke_waha_app.mjs IMAGE_TAG` from the repository root.
+With WhatsApp connectivity, run
+`WAHA_SMOKE_CHECK_QR=1 node scripts/smoke_waha_app.mjs IMAGE_TAG`
+to also require `SCAN_QR_CODE` on first start and after restart. The script
+removes its temporary container and volume. Neither mode verifies migration
+of a linked account.
+
+## Historical release checks
+
+The sections below record checks for specific earlier releases. Use the
+[release procedure](#release-procedure) with the versions in the current
+checkout. Do not reuse the historical tags or downgrade the app to match them.
+
+### Media transport 1.8.0 preparation
 
 The source prepares integration 1.8.0 and app 0.2.4. The app advertises its
 matching private media origin; the digest-pinned GOWS 2026.9.1 engine is unchanged.
@@ -46,7 +68,7 @@ establish a live WhatsApp test. Review [media requirements](docs/MEDIA_API.md)
 and complete the [activation checklist](docs/MEDIA_HA_TEST.md) separately.
 Do not publish a release tag or deploy merely because source checks passed.
 
-## Voice-note compatibility 1.8.1 preparation
+### Voice-note compatibility 1.8.1 preparation
 
 Integration 1.8.1 accepts exactly bound incoming GOWS PTT with complete
 Ogg/Opus packets/pages but no final EOS flag, fences retired ledger writes,
@@ -56,7 +78,7 @@ Complete the normal source validation and publication steps above; the
 [fix handoff](docs/VOICE_EOF_FIX.md) separates synthetic checks from the
 remaining HA update and fresh phone test.
 
-## Application-owned polls 1.9.0
+### Application-owned polls 1.9.0
 
 Only the HACS integration changes. App 0.2.4 and its pinned engine remain
 unchanged; do not publish an app tag or rebuild the app for this release.
@@ -70,7 +92,7 @@ durable event deduplication. Legacy household action events are unchanged.
 Source publication does not install the integration, reload configuration,
 restart Home Assistant or update consumer agents.
 
-## Application poll compatibility 1.10.1
+### Application poll compatibility 1.10.1
 
 Integration **1.10.1** fixes application-owned poll destination binding by
 recording the normalized destination used by the transport and strictly
@@ -117,7 +139,7 @@ Source validation on 2026-10-21:
   Source tests do not establish that the particular live incident is resolved;
   one genuine vote and its consumer continuation still need live verification.
 
-## Poll timestamp compatibility and settlement recovery 1.10.2
+### Poll timestamp compatibility and settlement recovery 1.10.2
 
 Integration **1.10.2** addresses the pinned GOWS 2026.9.1 poll vote
 timestamp: WAHA passes protocol `senderTimestampMS` into numeric
@@ -213,7 +235,7 @@ a supported genuine text/voice answer. Do not reset or replace the consumer
 request as a permanent recovery path, and do not replay or synthesize a
 previously rejected vote. No live check has been performed.
 
-## Read receipts and typing 1.10.0
+### Read receipts and typing 1.10.0
 
 Integration **1.10.0** adds generic exact-message read receipts and transient
 typing through the HACS integration. Version metadata is synchronized in

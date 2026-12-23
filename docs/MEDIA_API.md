@@ -428,7 +428,7 @@ preserved. A clean packet boundary does not prove a complete spoken sentence.
 The internal policy remains strict by default. Ordinary audio, unknown PTT
 classification, uploads and outbound native voice still require EOS. No action,
 multipart field or connection option can enable the compatibility policy.
-App 0.2.4, GOWS engine requirements and automatic-download settings are unchanged.
+The fix did not change GOWS requirements or automatic-download settings.
 See the [fix validation and update steps](VOICE_EOF_FIX.md).
 
 Files are under HA's private `.storage/waha_whatsapp_media` directory

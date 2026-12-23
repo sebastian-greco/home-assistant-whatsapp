@@ -1,17 +1,15 @@
 # WAHA for Home Assistant
 
-Self-hosted WAHA packaged as a Home Assistant app, with a small ingress-native control panel for the Home Assistant sidebar.
+Run a linked WhatsApp session on **Home Assistant OS on amd64** (x86-64).
+This experimental app bundles WAHA GOWS 2026.11.1. Use a dedicated number
+because WhatsApp can restrict accounts using unofficial clients.
 
-This experimental app release provides:
+- Link by QR code and check the session status in the **WAHA** sidebar.
+- Start, stop or restart the session without opening the API port.
+- Keep session data under `/data` across restarts and include it in cold backups.
+- Connect privately to the **WAHA WhatsApp** HACS integration through
+  Supervisor discovery. The integration provides notify entities and events.
 
-- pinned WAHA 2026.11.1 using the browserless GOWS engine;
-- persistent WhatsApp session data under the app's `/data` volume;
-- automatic creation and restoration of one household session;
-- QR linking plus start, stop, and restart controls in the sidebar;
-- Home Assistant watchdog health checks and cold backups;
-- private Supervisor discovery for the companion HACS integration;
-- a private API key and no host port exposure by default.
-- a media URL base matching the private Supervisor discovery hostname, while
-  keeping automatic media downloads disabled by default.
-
-See `DOCS.md` for installation and security notes.
+Start with the [app guide](https://github.com/sebastian-greco/home-assistant-whatsapp/blob/main/waha/DOCS.md)
+for configuration, linking and upgrades. Then follow the
+[integration setup and first message](https://github.com/sebastian-greco/home-assistant-whatsapp#install-the-hacs-integration).
