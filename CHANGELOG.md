@@ -5,6 +5,15 @@ All notable changes are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.10.3] - 2026-12-23
+
+### Fixed
+
+- Use Home Assistant Core's actual listener port and scheme for WAHA webhooks
+  registered through Supervisor discovery. Remove stale private callbacks for
+  the same webhook ID and signing key when the listener changes
+  ([#7](https://github.com/sebastian-greco/home-assistant-whatsapp/issues/7)).
+
 ## [1.10.2] - 2026-10-22
 
 ### Fixed

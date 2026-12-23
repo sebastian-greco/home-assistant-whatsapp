@@ -36,6 +36,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.network import get_supervisor_network_url
 
 from .activity import (
     ActivityError,
@@ -544,7 +545,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: WahaConfigEntry) -> bool
     webhook_id = entry.data[CONF_WEBHOOK_ID]
     guest_events_requested = entry.options.get(CONF_GUEST_GROUP_ENABLED) is True
     guest_events_capable = guest_events_requested and _supports_guest_webhooks(server)
-    guest_webhook_failure = False
     guest_callbacks_ready = False
     activity_manager = None
     webhook.async_register(
@@ -568,15 +568,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: WahaConfigEntry) -> bool
     )
     try:
         webhook_url = _webhook_url(hass, entry, webhook_id)
-        if guest_events_capable:
-            guest_events_capable = await _async_ensure_channel_webhook(
-                client, webhook_url, entry.data[CONF_WEBHOOK_SECRET], group_events=True
-            )
-            guest_webhook_failure = not guest_events_capable
-        else:
-            await _async_ensure_channel_webhook(
-                client, webhook_url, entry.data[CONF_WEBHOOK_SECRET]
-            )
+        guest_events_subscribed = await _async_ensure_channel_webhook(
+            client,
+            webhook_url,
+            entry.data[CONF_WEBHOOK_SECRET],
+            group_events=guest_events_capable,
+            supervisor=CONF_ADDON_SLUG in entry.data,
+        )
+        guest_webhook_failure = guest_events_capable and not guest_events_subscribed
     except WahaError as err:
         webhook.async_unregister(hass, webhook_id)
         poll_manager.stop()
@@ -592,7 +591,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WahaConfigEntry) -> bool
         await media_manager.async_stop()
         raise
 
-    if guest_events_capable:
+    if guest_events_subscribed:
         status = await guest_manager.async_setup()
         guest_callbacks_ready = True
         if status["ready"]:
@@ -643,7 +642,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WahaConfigEntry) -> bool
     entry.async_on_unload(poll_manager.stop)
     entry.async_on_unload(channel_registry.stop)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
-    if guest_events_capable:
+    if guest_events_subscribed:
 
         async def _async_periodic_guest_refresh(_now) -> None:
             """Reconcile missed participant events without changing other channels."""
@@ -1384,7 +1383,10 @@ def _ensure_webhook_credentials(hass: HomeAssistant, entry: WahaConfigEntry) -> 
 def _webhook_url(hass: HomeAssistant, entry: WahaConfigEntry, webhook_id: str) -> str:
     """Build the private callback URL reachable from the configured WAHA host."""
     if CONF_ADDON_SLUG in entry.data:
-        return f"http://homeassistant:8123{webhook.async_generate_path(webhook_id)}"
+        origin = get_supervisor_network_url(hass, allow_ssl=True)
+        if origin is None:
+            raise WahaResponseError("Home Assistant Supervisor URL is unavailable")
+        return f"{origin}{webhook.async_generate_path(webhook_id)}"
     return webhook.async_generate_url(
         hass,
         webhook_id,
@@ -1409,11 +1411,14 @@ async def _async_ensure_channel_webhook(
     hmac_key: str,
     *,
     group_events: bool = False,
+    supervisor: bool = False,
 ) -> bool:
     """Subscribe optional group events without disrupting the existing channel."""
     if group_events:
         try:
-            await client.async_ensure_webhook(url, hmac_key, group_events=True)
+            await client.async_ensure_webhook(
+                url, hmac_key, group_events=True, supervisor=supervisor
+            )
         except WahaError:
             _LOGGER.warning(
                 "WAHA guest webhook events were unavailable; "
@@ -1421,7 +1426,7 @@ async def _async_ensure_channel_webhook(
             )
         else:
             return True
-    await client.async_ensure_webhook(url, hmac_key)
+    await client.async_ensure_webhook(url, hmac_key, supervisor=supervisor)
     return False
 
 

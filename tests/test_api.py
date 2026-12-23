@@ -332,6 +332,73 @@ async def test_ensure_webhook_is_idempotent() -> None:
     assert len(session.requests) == 1
 
 
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("http://homeassistant:8123", "http://homeassistant"),
+        ("http://homeassistant:80", "http://homeassistant"),
+        ("http://homeassistant", "https://homeassistant:8443"),
+        ("https://homeassistant", "http://homeassistant:8123"),
+    ],
+)
+async def test_supervisor_webhook_moves_only_owned_callbacks(old, new):
+    path = "/api/webhook/private"
+    previous = {
+        "url": old + path,
+        "hmac": {"key": "secret"},
+        "customHeaders": [{"name": "X-Example", "value": "test"}],
+    }
+    unrelated = [
+        {**previous, "url": old + path + "-other"},
+        {**previous, "url": old + path + "?other"},
+        {**previous, "url": "http://homeassistant.example:8123" + path},
+        {**previous, "url": "http://homeassistant:99999" + path},
+        {**previous, "url": None},
+        {**previous, "hmac": {"key": "other"}},
+        {**previous, "hmac": None},
+    ]
+    hooks = [previous, *unrelated]
+    session = FakeSession(
+        FakeResponse(200, {"config": {"webhooks": hooks}}),
+        FakeResponse(200, {}),
+    )
+    client = make_client(session)
+    assert await client.async_ensure_webhook(new + path, "secret", supervisor=True)
+    updated = session.requests[1]["json"]["config"]["webhooks"]
+    assert updated[:-1] == unrelated
+    assert updated[-1]["url"] == new + path
+    assert updated[-1]["customHeaders"] == previous["customHeaders"]
+
+    # A previous workaround can leave a valid new hook alongside stale ones.
+    stale = {**previous, "customHeaders": None}
+    session.responses.extend(
+        [
+            FakeResponse(200, {"config": {"webhooks": [*updated, stale, stale]}}),
+            FakeResponse(200, {}),
+            FakeResponse(200, {"config": {"webhooks": updated}}),
+        ]
+    )
+    assert await client.async_ensure_webhook(new + path, "secret", supervisor=True)
+    assert session.requests[3]["json"]["config"]["webhooks"] == updated
+    assert not await client.async_ensure_webhook(new + path, "secret", supervisor=True)
+    assert len(session.requests) == 5
+
+
+async def test_manual_webhook_does_not_migrate_supervisor_urls():
+    existing = {
+        "url": "http://homeassistant:8123/api/webhook/private",
+        "hmac": {"key": "secret"},
+    }
+    session = FakeSession(
+        FakeResponse(200, {"config": {"webhooks": [existing]}}),
+        FakeResponse(200, {}),
+    )
+    await make_client(session).async_ensure_webhook(
+        "http://homeassistant/api/webhook/private", "secret"
+    )
+    assert session.requests[1]["json"]["config"]["webhooks"][0] == existing
+
+
 @pytest.mark.asyncio
 async def test_group_webhook_subscription_is_explicitly_opt_in() -> None:
     session = FakeSession(

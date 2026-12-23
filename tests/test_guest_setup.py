@@ -14,7 +14,8 @@ from custom_components.waha_whatsapp.api import WahaResponseError  # noqa: E402
 async def test_group_webhook_failure_falls_back_to_direct_and_poll_events() -> None:
     calls = []
 
-    async def ensure(_url, _secret, *, group_events=False):
+    async def ensure(_url, _secret, *, group_events=False, supervisor=False):
+        assert supervisor
         calls.append(group_events)
         if group_events:
             raise WahaResponseError("group events unavailable")
@@ -22,7 +23,11 @@ async def test_group_webhook_failure_falls_back_to_direct_and_poll_events() -> N
     client = SimpleNamespace(async_ensure_webhook=ensure)
 
     result = await integration._async_ensure_channel_webhook(
-        client, "http://homeassistant:8123/api/webhook/x", "secret", group_events=True
+        client,
+        "http://homeassistant:8123/api/webhook/x",
+        "secret",
+        group_events=True,
+        supervisor=True,
     )
 
     assert result is False
@@ -31,7 +36,7 @@ async def test_group_webhook_failure_falls_back_to_direct_and_poll_events() -> N
 
 @pytest.mark.asyncio
 async def test_direct_webhook_failure_still_blocks_setup() -> None:
-    async def ensure(_url, _secret, *, group_events=False):
+    async def ensure(_url, _secret, *, group_events=False, supervisor=False):
         raise WahaResponseError("baseline webhook unavailable")
 
     client = SimpleNamespace(async_ensure_webhook=ensure)

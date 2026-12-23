@@ -344,12 +344,18 @@ cannot fire a second event.
 
 The integration automatically registers a private Home Assistant webhook and
 adds it to the configured WAHA session for `poll.vote`, `poll.vote.failed`,
-`message`, and `message.reaction`. HAOS app installations use only the internal
-app network;
-there is no port forwarding, cloud callback, or manual webhook setup. Every
+`message`, and `message.reaction`. With Supervisor discovery, WAHA calls
+`homeassistant` on the private app network using Home Assistant Core's
+listener port and scheme. TLS terminated at a reverse proxy leaves this
+internal connection unchanged. If Core serves HTTPS directly, WAHA must
+trust the certificate and it must be valid for `homeassistant`.
+
+After a listener change, integration setup replaces old Supervisor callbacks
+with the same webhook ID and signing key. Manually configured connections
+continue to use Home Assistant's internal URL. Every
 request must have WAHA's SHA-512 HMAC signature, and the integration also
 correlates the poll message ID, session, and configured recipient before
-accepting a vote. Existing WAHA webhooks are preserved.
+accepting a vote. Unrelated WAHA webhooks are preserved.
 
 If WAHA reports `poll.vote.failed`, or an authenticated vote fails validation,
 the integration deliberately fires no action and sends no automatic message.

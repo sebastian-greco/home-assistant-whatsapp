@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -406,7 +407,12 @@ class WahaClient:
         )
 
     async def async_ensure_webhook(
-        self, url: str, hmac_key: str, *, group_events: bool = False
+        self,
+        url: str,
+        hmac_key: str,
+        *,
+        group_events: bool = False,
+        supervisor: bool = False,
     ) -> bool:
         """Add or update our channel webhook without changing unrelated webhooks."""
         session_path = f"/api/sessions/{quote(self.session_name, safe='')}"
@@ -451,13 +457,33 @@ class WahaClient:
             "hmac": {"key": hmac_key},
             "retries": {"policy": "constant", "delaySeconds": 1, "attempts": 3},
         }
-        matching = [item for item in raw_webhooks if item.get("url") == url]
-        if len(matching) == 1 and _webhook_matches(matching[0], desired):
+        # A listener change can leave both the old and current callback in WAHA.
+        # Only migrate signed callbacks on the private Supervisor hostname.
+        path = _supervisor_webhook_path(url) if supervisor else None
+        matching = []
+        previous = []
+        webhooks = []
+        for item in raw_webhooks:
+            if item.get("url") == url:
+                matching.append(item)
+            elif (
+                path is not None
+                and _supervisor_webhook_path(item.get("url")) == path
+                and isinstance(item.get("hmac"), dict)
+                and item["hmac"].get("key") == hmac_key
+            ):
+                previous.append(item)
+            else:
+                webhooks.append(item)
+        if (
+            not previous
+            and len(matching) == 1
+            and _webhook_matches(matching[0], desired)
+        ):
             return False
 
-        if matching:
-            desired = {**matching[-1], **desired}
-        webhooks = [item for item in raw_webhooks if item.get("url") != url]
+        if matching or previous:
+            desired = {**(matching or previous)[-1], **desired}
         webhooks.append(desired)
 
         config["webhooks"] = webhooks
@@ -578,6 +604,19 @@ def _participant_body(participants: list[str]) -> list[dict[str, str]]:
     if not all(_valid_participant_id(item) for item in participants):
         raise ValueError("Invalid WAHA participant ID")
     return [{"id": item} for item in participants]
+
+
+def _supervisor_webhook_path(url: object) -> str | None:
+    """Recognize only private callback URLs generated for the HAOS app."""
+    if not isinstance(url, str):
+        return None
+    match = re.fullmatch(
+        r"https?://homeassistant(?::([1-9][0-9]{0,4}))?(/api/webhook/[A-Za-z0-9_-]+)",
+        url,
+    )
+    if match is None or (match[1] and int(match[1]) > 65535):
+        return None
+    return match[2]
 
 
 def _webhook_matches(current: dict[str, Any], desired: dict[str, Any]) -> bool:
