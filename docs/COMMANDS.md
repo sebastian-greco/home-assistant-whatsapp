@@ -1,7 +1,7 @@
 # Explicit WhatsApp commands
 
-Status: included in integration v1.6.0, pending live Home Assistant/WhatsApp
-verification. Earlier installed HACS versions do not have command support.
+Requires integration 1.6.0 or newer. Live Home Assistant/WhatsApp
+verification is pending.
 
 Commands are a small opt-in layer over the existing WAHA WhatsApp channel. An
 incoming private text such as `/status` can produce a structured

@@ -51,7 +51,7 @@ entity. The phone number is not exposed.
 
 The Companion App publishes a button's action ID on Home Assistant's
 `mobile_app_notification_action` event. WAHA WhatsApp polls publish the same
-event after a choice has remained stable for five seconds. Existing event
+event after a choice has remained stable for five seconds by default. Existing event
 triggers therefore remain unchanged.
 
 The outbound delivery call is channel-specific: continue using
@@ -88,7 +88,9 @@ For an individual WhatsApp contact associated with a Home Assistant Person,
 the event uses that Person's currently linked active user as
 `trigger.event.context.user_id`. No user ID is persisted or placed in event
 data; contacts without a linked user continue to produce a null user context.
-The event origin is `REMOTE`, matching Companion App webhook actions.
+The event origin for WhatsApp votes is `LOCAL`. Check any existing filters
+that require a remote event. See [poll examples](AUTOMATIONS.md#send-an-actionable-notification)
+for the additional `poll.selection_settled` event and how to avoid acting twice.
 
 WAHA webhooks are configured automatically. With the companion HAOS app the
 callback stays on the private app network and requires a SHA-512 HMAC; no
@@ -105,13 +107,16 @@ LID mapping must resolve both identities to the configured phone-number chat.
 
 ## What still does not map
 
-The integration still does not implement:
+Use [direct-message events and replies](AUTOMATIONS.md#receive-a-whatsapp-message)
+or [registered slash commands](COMMANDS.md) for two-way conversations.
+They are separate from Companion App text-input actions. A command emits a
+request that an automation must authorize and handle.
 
-- free-form replies and text commands;
+Keep these features on the mobile path or in your own router:
+
 - Companion App tags, replacement, clearing, persistence, or sticky behavior;
 - Android notification channels, TTL, importance, or iOS interruption levels;
-- delivery acknowledgement, retries, or automatic fallback;
-- inbound commands or identity verification.
+- delivery acknowledgement, automatic resend, or automatic fallback.
 
 Keep Alarmo and other safety-critical notifications on the Companion App as a
 tested fallback even if they are also copied to WhatsApp. A mobile
@@ -154,27 +159,32 @@ stopping the remainder of a routine. It does not retry the message.
 
 ### Discover a contact from its Person association
 
-To avoid maintaining a name-to-notify-entity map, a router that already
-receives a Person entity ID can discover the associated individual WAHA notify
-entity:
+If your router receives `person_entity_id`, restrict the search to notify
+entities you have verified on the intended WAHA connection. Replace the two
+example IDs below. The same Person may be linked on multiple connections.
+This example skips WhatsApp delivery if there is no match or more than one.
 
 ```yaml
 - variables:
-    whatsapp_target: >-
+    allowed_recipients:
+      - notify.waha_seba
+      - notify.waha_lucila
+    whatsapp_matches: >-
       {{ states.notify
+         | selectattr('entity_id', 'in', allowed_recipients)
+         | selectattr('attributes.person_entity_id', 'defined')
          | selectattr('attributes.person_entity_id', 'eq', person_entity_id)
          | map(attribute='entity_id')
-         | first
-         | default(none) }}
+         | list }}
 
 - if:
     - condition: template
-      value_template: "{{ whatsapp_target is string }}"
+      value_template: "{{ whatsapp_matches | count == 1 }}"
   then:
     - action: notify.send_message
       continue_on_error: true
       target:
-        entity_id: "{{ whatsapp_target }}"
+        entity_id: "{{ whatsapp_matches[0] }}"
       data:
         title: "{{ final_title }}"
         message: "{{ message }}"
@@ -250,5 +260,26 @@ fan-out entities. During config-entry migration, the integration:
   entity registry.
 
 Update automations that referenced the removed group entities to target
-individual contacts explicitly. A future generic “broadcast to all configured
-contacts” would be a separate opt-in feature, not a household role or group.
+individual contacts explicitly. To send into an existing WhatsApp group,
+[add the group separately](../README.md#send-to-an-existing-whatsapp-group).
+Everyone in that chat can see the message.
+
+## Migrating from the Kapso integration
+
+Version `1.0.0` replaces the old `kapso_whatsapp` domain with
+`waha_whatsapp`; it is deliberately a clean provider migration because Kapso
+credentials and templates cannot be converted into a WAHA linked session.
+
+To migrate an existing Kapso installation, follow these steps.
+
+1. Remove the **Kapso WhatsApp** integration from Devices & services.
+2. Remove its old HACS download and restart Home Assistant.
+3. Install the WAHA app and the new HACS integration using the
+   [installation guide](../README.md#requirements).
+4. Re-add recipients with their phone numbers and optional Person links.
+5. Update automation targets if Home Assistant did not preserve the same
+   desired notify entity IDs.
+
+The complete Kapso source and documentation remain permanently available on
+the [`legacy-kapso`](https://github.com/sebastian-greco/home-assistant-whatsapp/tree/legacy-kapso)
+branch. Existing `v0.1.0` and `v0.2.0` release tags are unchanged.

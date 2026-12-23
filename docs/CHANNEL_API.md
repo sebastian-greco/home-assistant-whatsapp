@@ -3,6 +3,7 @@
 Integration **1.7.0** added these backward-compatible schema-v1 interfaces.
 Integration **1.8.0** adds the optional [media contract](MEDIA_API.md), including
 attachment descriptors, authenticated retrieval/staging, and correlated sends.
+Integration **1.9.0** added [application polls and selection replay](#application-poll-selections).
 Integration **1.10.0** adds the generic [activity contract](ACTIVITY_API.md)
 for explicit exact-message read receipts and transient typing. It requires a
 verified, connected GOWS 2026.9.1 or newer session.
@@ -12,7 +13,7 @@ requests. Consumers own execution policy, authorization, retention, inboxes,
 and retries of their own work. There is no dependency on an agent runtime.
 
 Existing [commands](COMMANDS.md), [managed guest-group API](GUEST_GROUP_API.md),
-and [direct-channel design](WHATSAPP_CHANNEL_DESIGN.md) remain applicable.
+and [direct-message examples](AUTOMATIONS.md#receive-a-whatsapp-message) remain applicable.
 General groups are independent configured destinations, with no provisioning,
 guest stays, host classification, private participant routes, or role changes.
 The public event bus is best effort and is not proof of authenticated origin
@@ -33,13 +34,13 @@ for code that subscribes to it. Other HA code can publish the same event name.
   configured by the app since 0.2.4.
 - Existing contacts, poll actions, registered commands, and managed guest
   lifecycle remain unchanged. No group is discovered or enabled automatically.
-  No deployment, account reconnection, or consumer activation is required to
-  install the source update; perform live setup separately.
+  After a HACS update, restart Home Assistant and [verify the connection](VERIFY.md).
 
-Configure **Enable outbound observations** in the connection options to publish
+Configure **Publish outbound communication observations** in the connection options to publish
 rendered send content. It defaults to false, independently of guest-group
-options. A recipient or general group can instead enable **Redact observed
-content**. Existing notify calls need no new parameters. The action-level
+options. For an individual recipient or general group, enable **Redact outbound
+observation content** to omit the message content. Existing notify calls
+need no new parameters. The action-level
 `content_redacted: true` additionally protects individual replies or polls.
 The separate **Redact managed guest-group observed content** connection option
 protects the native managed group notify path and its conversation replies.
@@ -67,6 +68,8 @@ group before reporting group capability:
   "schema_versions": [1],
   "outbound_observations": true,
   "correlated_sends": true,
+  "application_polls": true,
+  "poll_selection_replay": true,
   "general_groups": true,
   "mentions": true,
   "delivery_receipts": false,
@@ -105,8 +108,11 @@ runtime has a media manager; see [media discovery and limits](MEDIA_API.md).
 Read-receipt and typing flags are reported in `activity_contract` when the
 active GOWS session meets its version requirement; see the
 [activity API](ACTIVITY_API.md).
-Delivery/ack receipt events, edits/deletions, manual-account observations, and
-event replay remain unavailable. The explicit `mark_read` operation does not
+`application_polls` requires a connected account and available send storage.
+`poll_selection_replay` covers the [saved application selections](#application-poll-selections)
+even when new sends are unavailable. General event replay, delivery/ack receipt
+events, edits/deletions and manual-account observations remain unavailable.
+The explicit `mark_read` operation does not
 add delivery or receipt events. An accepted send does not establish delivery
 or read status.
 Transcription, historical imports and long-term archives remain consumer work.
@@ -114,7 +120,7 @@ Transcription, historical imports and long-term archives remain consumer work.
 ## Outbound observations
 
 One actual send attempt through a configured notify destination,
-`send_to_conversation`, or a configured-contact `send_poll` can publish one
+`send_to_conversation`, `send_poll`, or `send_poll_to_conversation` can publish one
 `waha_whatsapp_event` with `type: message.outbound`:
 
 ```json
@@ -156,8 +162,8 @@ tracking failed after acceptance. Consumers must represent unknown outcomes
 and observation gaps rather than invent a confirmed sent message.
 
 `origin` is `automation`, `application`, `human`, or `unknown`. Notify and
-poll paths use `automation`; replies default to `unknown` and accept caller
-metadata. It is attribution, never authorization or verified human identity.
+`send_poll` use `automation`. Application polls use `application`. Replies
+default to `unknown` and accept caller metadata. It is attribution, never authorization or verified human identity.
 `fromMe` callbacks remain rejected. This does not observe messages sent
 manually using the linked account.
 
@@ -254,13 +260,85 @@ only `conversation_id` and, when tracked, `message_id`.
 
 ## Application poll selections
 
-Application poll events use the existing schema-v1 `poll.selection_settled`
-contract. The event's `vote_occurred_at` is the original vote time;
-`occurred_at` is when settlement is published. The selected option label is
-omitted for application polls, and the event carries the opaque action ID and
-selection sequence. Consumers should recover through `get_poll_selections`
-and durably deduplicate by event identity and sequence. Home Assistant event
-bus delivery remains best effort.
+For ordinary Companion App action IDs, use [automation polls](AUTOMATIONS.md#send-an-actionable-notification).
+For an application that needs to recover votes after reconnecting, use the
+following actions introduced in 1.9.0.
+
+`waha_whatsapp.send_poll_to_conversation` sends one poll to a current direct
+contact. Supply `config_entry_id`, `conversation_id`, a unique
+`client_request_id`, `message` and an `actions` list of 2–12 choices. Each
+choice contains only `action` and `title`. Optional fields are `title`,
+`settle_seconds` (0–30, default 0) and `content_redacted`.
+
+```yaml
+action: waha_whatsapp.send_poll_to_conversation
+data:
+  config_entry_id: entry_example
+  conversation_id: direct_example
+  client_request_id: poll_example_001
+  message: "Which collection time works for you?"
+  actions:
+    - action: MORNING
+      title: Morning
+    - action: AFTERNOON
+      title: Afternoon
+response_variable: poll_result
+```
+
+The result uses the same status and replay flag as keyed text. Never resend
+an uncertain submission with a new key. Success requires message tracking
+and durable poll registration. If the channel starts with in-memory tracking
+(`inbound_channel.persistence_available: false` in diagnostics), the mapping
+used for quoted replies can disappear on reload. Pending polls and settled
+application selections use a separate persistent store.
+
+Authenticated settled selections emit `waha_whatsapp_event` with type
+`poll.selection_settled`, `origin: application`, `client_request_id`, original
+`vote_occurred_at`, settlement time `occurred_at`, monotonically increasing `selection_sequence`, current
+contact identity, `poll.message_id` and `poll.action_id`. The selection event
+sets `poll.selected_option` to null. If outbound observations are enabled,
+set `content_redacted: true` to keep option labels out of the send event too.
+Application polls never emit `mobile_app_notification_action`. Existing
+automation-owned polls preserve their existing event/action behavior.
+
+`waha_whatsapp.get_poll_selections` takes the connection/conversation IDs and
+optional `after_sequence` (default 0) and `limit` (1–100, default 100). It returns
+`events`, `has_more`, `next_sequence` for the current contact only. Selections
+are committed in the same strict atomic, fsync-backed private snapshot as
+pending polls **before** event emission. Retention is bounded to seven days and
+the latest 2048 application selections per connection; it is recovery, not
+unlimited history. A failed write emits nothing and preserves the pending vote
+for bounded storage retry and startup recovery.
+
+Consumers should recover on connection/reconnection, deduplicate event IDs
+durably, use the original vote time, and recheck their own grants.
+Capabilities `application_polls` and `poll_selection_replay` advertise support.
+
+```yaml
+action: waha_whatsapp.get_poll_selections
+data:
+  config_entry_id: entry_example
+  conversation_id: direct_example
+  after_sequence: 0
+  limit: 100
+response_variable: poll_selections
+```
+
+Use a separate cursor for each connection and conversation. Advance it to
+`next_sequence` after processing the returned events and fetch another page
+while `has_more` is true. Home Assistant event bus delivery is best effort.
+
+In 1.10.1, new application polls bind to the normalized destination used by
+the transport. Poll destinations and voters are checked independently using
+strict canonicalization of supported direct phone-number JIDs. Alternate LIDs are
+accepted only through WAHA's verified mapping; bare vote identities and group
+fallbacks are not guessed. On state restore, affected pending
+application polls from the earlier implementation have their destination
+binding repaired while their journal, settling data, timestamps, origin,
+actions, replay data, schema, and opaque identities are preserved. A vote
+rejected before it was journaled is not recreated. Wait for a fresh genuine
+vote or use a supported text/voice response; do not edit stored data or
+synthesize human-origin events. Legacy automation-owned polls are unchanged.
 
 For `poll.vote.vote.timestamp`, WAHA GOWS 2026.9.1 passes the protocol
 `senderTimestampMS` field through unchanged as Unix milliseconds. The

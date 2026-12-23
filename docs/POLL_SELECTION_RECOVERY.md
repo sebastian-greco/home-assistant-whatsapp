@@ -3,7 +3,8 @@
 This note documents the application-owned poll compatibility fix included in
 integration **1.10.2**. It does not change the poll service or event schema, add
 consumer policy, or establish that the live WhatsApp session was verified. The
-HAOS app remains at 0.2.4 with its existing pinned GOWS 2026.9.1 engine.
+release used app 0.2.4 and GOWS 2026.9.1. For current setup, see the
+[app guide](../waha/DOCS.md) and [poll API](CHANNEL_API.md#application-poll-selections).
 
 ## Timestamp source and compatibility
 
@@ -153,7 +154,7 @@ failures.
 
 After the source validation, release metadata and the lockfile were updated to
 integration 1.10.2 and checked against the `v1.10.2` integration and
-`waha-v0.2.4` app version arguments. No app image update is needed.
+`waha-v0.2.4` app version arguments. That integration fix did not require a matching app release.
 
 Independent Astra High A/D and B/C follow-ups finished with no remaining
 actionable findings. Review follow-ups fixed loss of a legacy action after an
