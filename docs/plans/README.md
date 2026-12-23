@@ -17,7 +17,7 @@ fields/actions are not proof of what is implemented or released.
   [live test checklist](../GUEST_GROUP_HA_TEST.md) for current contracts.
 - [WAHA group capabilities](WAHA_GROUP_CAPABILITIES.md): historical
   version-specific prerequisite research. The bundled app source now pins
-  GOWS 2026.9.1; the required API floor remains 2026.8.2. Neither source
+  GOWS 2026.11.1. The required API floor remains 2026.8.2. Neither source
   inspection nor unit tests substitute for the manual live test.
 
 The generic [media transport](../MEDIA_API.md) extends those routes in 1.8.0.

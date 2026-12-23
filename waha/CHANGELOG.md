@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.5
+
+- Update GOWS from 2026.9.1 to 2026.11.1 after WhatsApp rejected the older
+  client with `Client outdated (405)` ([#6](https://github.com/sebastian-greco/home-assistant-whatsapp/issues/6)).
+  Upstream [2026.10.1](https://github.com/devlikeapro/waha/releases/tag/2026.10.1)
+  reports rejected connections as `FAILED`, and
+  [2026.11.1](https://github.com/devlikeapro/waha/releases/tag/2026.11.1)
+  fixes a session getting stuck in `STARTING` after an update or restart.
+- Back up the app before updating in place. Keep the existing session and API
+  key. No HACS integration change is required.
+
 ## 0.2.4
 
 - Set WAHA's generated media URL base to the same private add-on hostname the

@@ -30,30 +30,33 @@ The app persists the linked session and restarts it after Home Assistant or app 
 
 ## Upgrade the app
 
-Before updating to app 0.2.4, create a cold backup of the WAHA app and confirm
+If the app is running and WAHA shows Online but the session stays in
+`STARTING` or shows `FAILED`, check **Settings → Apps → WAHA → Log**.
+`Client outdated (405)` means WhatsApp rejected the bundled client. Update
+the WAHA app in place. Restarting the same image or updating HACS alone
+leaves the client version unchanged.
+
+Before updating to app 0.2.5, create a cold backup of the WAHA app and confirm
 it includes the app's `/data` session data. The cold backup briefly stops WAHA
 so its database is copied consistently. Keep that backup until the upgraded
 session has been checked.
 
-Update the app in Home Assistant; the app restart is part of the update. Do not
+Home Assistant restarts the app during the update. Do not
 uninstall the app, delete or clear `/data`, log out the WhatsApp session, or
 change its session name or API key as an upgrade step. The update keeps the
 existing `/data` volume and configured API key, and reuses the stored session
-data rather than intentionally clearing or relinking it. App 0.2.4 keeps the
-pinned GOWS 2026.9.1 engine and sets the generated media URL base to the same
-private hostname published through Supervisor discovery. The HACS integration
-has a separate source/version lifecycle; installing this app update does not
-install or deploy integration changes.
+data. App 0.2.5 upgrades GOWS to 2026.11.1. The HACS integration is
+versioned separately.
 
 After the app starts, open the WAHA sidebar panel and check that its version is
-2026.9.1, the session reaches `WORKING`, and the sidebar panel loads. Confirm
+2026.11.1 and the linked session reaches `WORKING`. Confirm
 the discovered **WAHA WhatsApp** integration is still connected. Then use the
 integration to send a harmless test message and a new actionable poll; select
 its test option and verify the response event. Do not reuse an old poll.
 These are upgrade checks for the HA owner, not a claim that a paired-session
 test has been run.
 
-For on-demand media retrieval, app 0.2.4 sets `WAHA_BASE_URL` to
+For on-demand media retrieval, the app sets `WAHA_BASE_URL` to
 `http://<Supervisor-discovered-host>:3000` (underscores in `HOSTNAME` are
 normalized to hyphens); this matches the private host the integration uses
 even though WAHA binds its HTTP listener to `0.0.0.0`. Keep
@@ -67,12 +70,13 @@ Restore behavior has not been validated during this source change.
 
 Before app image publication, CI must build the image and pass an isolated,
 unlinked Docker-session startup and configuration-persistence smoke test. Do
-not use a linked account or HA data for that test. A local Docker daemon was
-unavailable during this source work, so no local image smoke test was run.
-This check does not verify migration of a linked WhatsApp account. Developers
-can repeat the smoke test with
-`node scripts/smoke_waha_app.mjs IMAGE_TAG 2026.9.1` from the repository root;
-it creates and removes its own test container/volume and never uses HA data.
+not use a linked account or HA data for that test. Run
+`node scripts/smoke_waha_app.mjs IMAGE_TAG` from the repository root.
+With WhatsApp connectivity, run
+`WAHA_SMOKE_CHECK_QR=1 node scripts/smoke_waha_app.mjs IMAGE_TAG`
+to also require `SCAN_QR_CODE` on first start and after restart. The script
+removes its temporary container and volume. Neither mode verifies migration
+of a linked account.
 
 ## Controls and logs
 

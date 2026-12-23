@@ -68,8 +68,8 @@ audio, image and PDF descriptors, on-demand downloads, private upload staging,
 and durable correlated image/document/audio sends. See the [media API and
 consumer fixtures](docs/MEDIA_API.md) and [live checklist](docs/MEDIA_HA_TEST.md).
 Media is off by default and requires an active HA administrator credential.
-App 0.2.4 prepares the matching private media URL origin and keeps the existing
-digest-pinned GOWS 2026.9.1 engine. Keep `download_media: false` for per-message
+App 0.2.4 introduced the matching private media URL origin.
+Keep `download_media: false` for per-message
 retrieval. Transcription and
 speech generation belong to external consumers.
 
@@ -85,7 +85,7 @@ Integration 1.10.2 normalizes supported GOWS poll-vote timestamps, recovers
 persisted pending settlements after bounded construction or storage retries,
 and preserves saved selections for consumer replay if event delivery is missed.
 Neither release changes the consumer API or poll event schema. The 1.10.2
-release changes only the integration; the HAOS app stays at 0.2.4. Live
+release changes only the integration. Live
 WhatsApp behavior and consumer activation require separate verification.
 
 ## Requirements
@@ -97,6 +97,11 @@ WhatsApp behavior and consumer activation require separate verification.
 - A dedicated WhatsApp account linked to WAHA as a companion device.
 
 ## Install the HAOS app
+
+App **0.2.5** bundles GOWS **2026.11.1**. If the session stays in `STARTING`
+and the app log shows `Client outdated (405)`, follow the
+[in-place app upgrade steps](waha/DOCS.md#upgrade-the-app). Keep the saved
+session and API key.
 
 1. Go to **Settings → Apps → App store → Repositories**.
 2. Add:

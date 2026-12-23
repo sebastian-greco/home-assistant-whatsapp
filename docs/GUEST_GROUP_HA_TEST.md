@@ -21,7 +21,7 @@ claim that testing already succeeded. Unit tests do not replace this trial.
    prepare for this test.
 2. Confirm the WAHA session is `WORKING`, uses GOWS, and reports version
    2026.8.2 or newer. The source-tree HAOS app is currently pinned to
-   2026.9.1; external WAHA installations must be checked independently.
+   2026.11.1. Check external WAHA installations independently.
    The integration rejects lower versions because required membership
    security controls are unavailable there.
 3. Confirm the installed HACS integration is version 1.5.0 or newer and

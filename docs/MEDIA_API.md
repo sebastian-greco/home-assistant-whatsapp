@@ -26,15 +26,14 @@ unavailable; it does not erase already staged or cached content.
 
 Retrieval and sending require a loaded, working WAHA **GOWS 2026.9.1 or newer**
 session. This conservative floor is checked on each operation. The repository
-app already pins `devlikeapro/waha:gows-2026.9.1` to digest
-`sha256:5a56c7610bd42336874efac3e2e43e51d7893f3274dcef73f27fa3120da134d6`
-(app 0.2.4). Its existing configuration selects GOWS, stores WAHA files under
+app pins [GOWS 2026.11.1 by digest](../waha/Dockerfile) in app 0.2.5.
+Its configuration selects GOWS, stores WAHA files under
 `/data/media` with `WHATSAPP_FILES_LIFETIME=86400`, and sets
 `WHATSAPP_DOWNLOAD_MEDIA`, `WAHA_EVENTS_DOWNLOAD_MEDIA`, and
 `WAHA_API_DOWNLOAD_MEDIA` from `download_media`, whose default is false. WAHA's
 default media backend is local (see WAHA's pinned
-[2026.9.1 `.env.example`](https://github.com/devlikeapro/waha/blob/2026.9.1/.env.example)).
-App 0.2.4 also sets `WAHA_BASE_URL` to the same internal hostname used in
+[2026.11.1 `.env.example`](https://github.com/devlikeapro/waha/blob/2026.11.1/.env.example)).
+Since 0.2.4, the app also sets `WAHA_BASE_URL` to the same internal hostname used in
 Supervisor discovery (`HOSTNAME` with underscores normalized to hyphens, port
 3000). WAHA uses this setting to construct `/api/files/...` media URLs;
 `WHATSAPP_API_HOSTNAME=0.0.0.0` is only the listener bind address. Separately

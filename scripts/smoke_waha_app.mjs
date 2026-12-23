@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const image = process.argv[2];
-const expectedVersion = process.argv[3] || "2026.9.1";
+const expectedVersion = process.argv[3] || "2026.11.1";
+// Opt in when WhatsApp is reachable. A healthy API can still be stuck in STARTING.
+const checkQr = process.env.WAHA_SMOKE_CHECK_QR === "1";
 if (!image) {
   console.error("Usage: node scripts/smoke_waha_app.mjs IMAGE [WAHA_VERSION]");
   process.exit(1);
@@ -77,6 +79,15 @@ async function waitFor(check, description) {
   throw new Error(`Timed out waiting for ${description}`);
 }
 
+async function waitForSession(api, phase) {
+  return waitFor(async () => {
+    const sessions = await (await request(api, "/api/sessions?all=true")).json();
+    const session = sessions.find((item) => item.name === "default");
+    if (checkQr && session?.status !== "SCAN_QR_CODE") return false;
+    return session;
+  }, `default session${checkQr ? " to reach SCAN_QR_CODE" : ""} ${phase}`);
+}
+
 try {
   writeFileSync(optionsPath, JSON.stringify({
     api_key: apiKey,
@@ -118,10 +129,7 @@ try {
   assert.equal(dashboard.status, 200);
   assert.equal((await request(api, "/dashboard/", { authenticated: false })).status, 401);
 
-  await waitFor(async () => {
-    const sessions = await (await request(api, "/api/sessions?all=true")).json();
-    return sessions.find((session) => session.name === "default");
-  }, "automatic unlinked session creation");
+  await waitForSession(api, "on startup");
   const stop = await request(api, "/api/sessions/default/stop", { method: "POST" });
   assert.ok(stop.ok, "Test session must stop before saving its configuration");
   const update = await request(api, "/api/sessions/default", {
@@ -135,12 +143,15 @@ try {
   // Docker may reassign ephemeral host ports after a container restart.
   ({ api, control } = addresses());
   await waitFor(async () => (await request(control, "/health")).ok, "health after restart");
+  await waitForSession(api, "after restart");
   const restored = await (await request(api, "/api/sessions?all=true")).json();
   const matching = restored.filter((session) => session.name === "default");
   assert.equal(matching.length, 1, "Restart must not duplicate the configured session");
   assert.equal(matching[0].config?.metadata?.appSmoke, id);
   const logs = containerLogs();
   assert.ok(!logs.includes(apiKey), "Startup must not log the configured API key");
+  assert.doesNotMatch(logs, /Client outdated \(405\)/i, "WhatsApp rejected the bundled client");
+  if (checkQr) console.log("PASS: Unlinked session reached SCAN_QR_CODE on startup and after restart.");
   console.log(`PASS: WAHA ${expectedVersion} GOWS/CORE; authenticated API, ingress, dashboard, unlinked session creation and configuration persistence across restart.`);
   console.log("Not tested: paired-account migration, WhatsApp delivery/votes, HAOS backup restore, or group operations on WhatsApp.");
 } catch (error) {

@@ -5,7 +5,7 @@ No production HA runtime, app, connection options, or WhatsApp account was
 changed for this implementation. Source tests and synthetic fixtures do not
 constitute a live WhatsApp end-to-end test.
 
-1. Confirm app 0.2.4 (or an external server with `WAHA_BASE_URL` matching
+1. Confirm app 0.2.5 (or an external server with `WAHA_BASE_URL` matching
    the integration origin), and a working GOWS 2026.9.1 or newer session. Keep the
    connection option **Enable authenticated media transport** off until a
    controlled test window. Keep the app's `download_media` option false and

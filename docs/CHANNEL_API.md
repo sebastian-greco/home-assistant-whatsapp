@@ -28,9 +28,9 @@ for code that subscribes to it. Other HA code can publish the same event name.
   newer**, including builds with a `+haos` suffix. The exact group, connected
   account, and v2 roster must be verifiable. Other engines fail closed.
 - These text/group interfaces require no additional app runtime change. The
-  packaged app pins WAHA GOWS 2026.9.1, which meets the version gate. The 1.8.0
-  [media extension](MEDIA_API.md) additionally requires a matching media origin;
-  app 0.2.4 prepares that compatible fix with the same upstream image.
+  packaged app pins WAHA GOWS 2026.11.1, which meets the version gate. The 1.8.0
+  [media extension](MEDIA_API.md) additionally requires a matching media origin,
+  configured by the app since 0.2.4.
 - Existing contacts, poll actions, registered commands, and managed guest
   lifecycle remain unchanged. No group is discovered or enabled automatically.
   No deployment, account reconnection, or consumer activation is required to

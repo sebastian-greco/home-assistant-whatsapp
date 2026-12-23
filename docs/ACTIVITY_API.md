@@ -16,7 +16,7 @@ group interfaces keep their existing contracts.
 
 Activity transport requires a verified, connected WAHA **GOWS 2026.9.1 or
 newer** session. Other engines and older GOWS versions do not advertise or
-receive these operations. The packaged HAOS app pins GOWS 2026.9.1. Unsupported
+receive these operations. The packaged HAOS app pins GOWS 2026.11.1. Unsupported
 activity does not disable ordinary message transport.
 
 Call `waha_whatsapp.get_channel_capabilities` for the loaded connection. The
