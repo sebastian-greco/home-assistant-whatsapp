@@ -22,6 +22,14 @@ def _older(timestamp: float, other: float) -> bool:
     return timestamp < other
 
 
+def _supersedes(change: str, occurred_at: float, pending: tuple[str, float]) -> bool:
+    """Keep the latest departure until a strictly newer join or a verified exit."""
+    kind, when = pending
+    if kind == "leave":
+        return change in ("leave", "join") and _older(when, occurred_at)
+    return not _older(occurred_at, when)
+
+
 class GuestRecovery:
     """Coalesce checks for one entry. Only verified reads confirm changes."""
 
@@ -34,6 +42,7 @@ class GuestRecovery:
         self._next_refresh = 0.0
         self._refreshed = False
         self._seen: dict[str, None] = {}
+        self._latest: dict[str, tuple[str, float]] = {}
         self._pending: dict[frozenset[str], tuple[str, float]] = {}
         self._refreshes = 0
         self._failures = 0
@@ -91,16 +100,18 @@ class GuestRecovery:
             if any(_older(hint.occurred_at, changed) for _, changed in previous):
                 continue
             aliases = aliases.union(*(group for group, _ in previous))
+            # A matching snapshot can satisfy a rejoin without creating a
+            # transition. Keep its time so an older leave cannot undo it.
+            if hint.change_type in ("join", "leave") and any(
+                not _supersedes(hint.change_type, hint.occurred_at, self._latest[a])
+                for a in aliases
+                if a in self._latest
+            ):
+                continue
             overlap = [old for old in self._pending if not aliases.isdisjoint(old)]
-            if any(
-                _older(hint.occurred_at, when)
-                or (
-                    kind == "leave"
-                    and (
-                        hint.change_type != "join" or not _older(when, hint.occurred_at)
-                    )
-                )
-                for kind, when in (self._pending[old] for old in overlap)
+            if not all(
+                _supersedes(hint.change_type, hint.occurred_at, self._pending[old])
+                for old in overlap
             ):
                 continue
             for old in overlap:
@@ -108,6 +119,12 @@ class GuestRecovery:
             if not self._make_room(hint.change_type):
                 break
             self._pending[aliases] = (hint.change_type, hint.occurred_at)
+            if hint.change_type in ("join", "leave"):
+                for alias in aliases:
+                    self._latest.pop(alias, None)
+                    self._latest[alias] = (hint.change_type, hint.occurred_at)
+                    if len(self._latest) > 1024:
+                        del self._latest[next(iter(self._latest))]
             added = True
         # A new change during backoff deserves its own short retry. Leave an
         # already imminent first check in place even during a webhook burst.

@@ -323,8 +323,10 @@ The integration persists verified changes before publishing. Changes first
 confirmed by a later read have `source: reconciliation` and
 `occurred_at: null`. A refresh response alone cannot establish membership.
 An unresolved departure suspends guest routing with
-`guest_departure_unconfirmed`. Ordering uses the individual participant's
-membership history and verified phone and LID aliases. At most 256 changes
+`guest_departure_unconfirmed`. Ordering uses each participant's membership
+history, verified phone and LID aliases, and recent join and leave times.
+A tied join cannot override a departure. Future timestamps trigger a read
+without establishing the order of changes. At most 256 changes
 are tracked for retry. Departures take priority over other changes. If a
 departure cannot be tracked, guest routing stays suspended with
 `guest_departure_overflow` until a [reviewed reload](GUEST_GROUP_HA_TEST.md#troubleshooting-and-evidence).

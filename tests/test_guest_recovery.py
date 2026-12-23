@@ -490,3 +490,46 @@ async def test_overflow_of_departures_keeps_routing_off_until_reload(env, monkey
     resumed, _, _, _ = make_manager(env.client, env.store)
     assert (await resumed.async_setup())["ready"]
     assert env.client.writes == []
+
+
+async def test_second_leave_fences_a_delayed_intervening_join(env):
+    add_guest(env.client)
+    await env.manager.async_reconcile(force=True)
+    old_route = env.events[0]["membership"]["direct_conversation_id"]
+    left = change("leave", event_id="left-1")
+    joined = change("join", event_id="joined")
+    left_again = change("leave", event_id="left-2")
+    for event in (left, left_again, joined):
+        await env.manager.async_handle_webhook(event)
+    assert env.manager.recovery.uncertain_departure
+    assert not env.manager.snapshot()["ready"]
+    assert env.manager.registry.resolve_route(old_route) is None
+    assert not await env.manager.async_verify_guest_destination(GUEST)
+    env.client.roster.pop()
+    await env.timer.fire()
+    assert env.events[-1]["type"] == "group.participant.left"
+    assert env.manager.snapshot()["ready"]
+
+
+async def test_newer_matching_join_fences_old_leave_across_verified_aliases(env):
+    add_guest(env.client, "1234@lid", pn=GUEST)
+    await env.manager.async_reconcile(force=True)
+    left = change("leave", event_id="left")
+    joined = change("join", user="1234@lid", event_id="returned")
+    await env.manager.async_handle_webhook(joined)
+    await env.manager.async_handle_webhook(left)
+    assert not env.manager.recovery.pending
+    assert env.timer.callback is None
+    assert env.manager.snapshot()["ready"]
+    assert len(env.events) == 1
+
+
+async def test_future_join_cannot_cancel_departure_recovery(env):
+    add_guest(env.client)
+    await env.manager.async_reconcile(force=True)
+    await env.manager.async_handle_webhook(change("leave", event_id="left"))
+    future = change()
+    future["payload"]["timestamp"] += 30
+    await env.manager.async_handle_webhook(future)
+    assert env.manager.recovery.uncertain_departure
+    assert not env.manager.snapshot()["ready"]

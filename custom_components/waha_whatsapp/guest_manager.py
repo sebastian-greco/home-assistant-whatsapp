@@ -675,7 +675,7 @@ class GuestGroupManager:
                     "occurred_at": hint.occurred_at,
                 }
                 for alias in aliases
-                if hint.occurred_at is not None and hint.occurred_at <= time.time()
+                if hint.occurred_at is not None
             )
             await self.async_reconcile(
                 event_hints=event_hints, force=True, participant_change=hint
