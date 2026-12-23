@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.6
+
+- Update Node.js to 24.24.0 and apply Debian security updates. The bundled
+  GOWS release stays at 2026.11.1. Upstream packages still have known
+  advisories. Keep the API port private and automatic media downloads off.
+- Restrict the sidebar to Supervisor ingress. Keep webhook secrets out of
+  sidebar responses and Supervisor credentials out of child environments.
+- Reject redirects during discovery and sidebar API requests. Limit inline
+  scripts and styles to those authorized for each page load.
+
 ## 0.2.5
 
 - Update GOWS from 2026.9.1 to 2026.11.1 after WhatsApp rejected the older

@@ -183,10 +183,11 @@ Failed and unknown results may include a bounded `error_code`. Safe codes are:
 | `transport_failure` | Backend definitively rejected or failed the operation |
 | `outcome_unknown` | The request may have reached WAHA, but no final result was received |
 
-Preflight refusals happen before network effects. A lost backend response is
-reported as `unknown`, not as a confirmed failure, and is never retried
-automatically. Do not blindly repeat an uncertain request. Responses and public
-logs omit private backend and message data, including raw provider errors.
+Preflight refusals happen before network effects. If WAHA redirects a write
+or the response is lost, the integration reports `unknown` and does not
+repeat the write automatically. Check the outcome before retrying.
+Responses and public logs omit private backend and message data, including
+raw provider errors.
 
 ## Consumer and live verification
 

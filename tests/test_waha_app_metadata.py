@@ -26,13 +26,19 @@ def test_app_image_and_upstream_are_version_pinned() -> None:
     config = _config()
     dockerfile = (APP_DIR / "Dockerfile").read_text()
 
-    assert config["version"] == "0.2.5"
+    assert config["version"] == "0.2.6"
     assert config["image"] == "ghcr.io/sebastian-greco/ha-waha"
     assert dockerfile.splitlines()[0] == (
         "FROM devlikeapro/waha:gows-2026.11.1@sha256:"
         "c1a5ec9829927917cac14cd368d1bd15aa935b33e78db251494b20dba3302c21"
     )
-    assert "ARG BUILD_VERSION=0.2.5" in dockerfile
+    assert "ARG BUILD_VERSION=0.2.6" in dockerfile
+    assert (
+        "COPY --from=node:24.24.0-bookworm-slim@sha256:"
+        "1e2a191da7ef812346099744c3eabe9206ad21fdde53e9c2f5d2eaa76aeb60e0 "
+        "/usr/local/bin/node /usr/local/bin/node"
+    ) in dockerfile
+    assert "ENV NODE_VERSION=24.24.0" in dockerfile
 
 
 def test_device_name_uses_supervisor_string_schema() -> None:

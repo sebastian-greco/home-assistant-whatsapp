@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ._loader import PACKAGE_NAME, load_integration_module
+from .test_api import FakeResponse, FakeSession, make_client
 
 outbound = load_integration_module("outbound")
 api = load_integration_module("api")
@@ -137,6 +138,23 @@ async def test_send_failures_are_classified_and_propagated_unchanged(error, stat
     assert bus.events[0][1]["message"]["id"] is None
     assert "PRIVATE" not in str(observer.snapshot())
     assert "PRIVATE" not in str(bus.events)
+
+
+async def test_redirected_post_is_unknown_and_never_replayed():
+    observer, _, bus, _ = _observer()
+    session = FakeSession(FakeResponse(303, {"id": "unconfirmed"}))
+    client = make_client(session)
+    with pytest.raises(api.WahaResponseError, match="redirects"):
+        await observer.async_send(
+            "direct_opaque",
+            "direct",
+            {"kind": "text", "text": "notice"},
+            lambda: client.async_send_text("393331234567", "notice"),
+        )
+    assert len(session.requests) == 1
+    assert session.requests[0]["method"] == "POST"
+    assert session.requests[0]["allow_redirects"] is False
+    assert bus.events[0][1]["status"] == "unknown"
 
 
 @pytest.mark.asyncio

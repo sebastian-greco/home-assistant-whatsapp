@@ -515,7 +515,11 @@ class WahaClient:
                     headers=headers,
                     json=json,
                     params=params,
+                    allow_redirects=False,
                 ) as response:
+                    if 300 <= response.status < 400:
+                        # The server may have applied the write before redirecting.
+                        raise WahaResponseError("WAHA redirects are not allowed")
                     try:
                         data = await response.json(content_type=None)
                     except TypeError, ValueError:
@@ -526,10 +530,12 @@ class WahaClient:
         except (ClientError, OSError) as err:
             raise WahaConnectionError(f"Unable to connect to WAHA: {err}") from err
 
-        if status < 400:
+        if 200 <= status < 300:
             return data
 
         message = _error_message(data, status)
+        if self._api_key:
+            message = message.replace(self._api_key, "[redacted]")
         if status in (401, 403):
             raise WahaAuthenticationError(message)
         raise WahaRequestError(message, status)

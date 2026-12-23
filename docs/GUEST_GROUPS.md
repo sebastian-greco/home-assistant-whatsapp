@@ -4,8 +4,9 @@ To send to a group you already belong to, use
 [Add WhatsApp group](../README.md#send-to-an-existing-whatsapp-group).
 
 Managed guest groups require integration 1.5.0 or newer and GOWS 2026.8.2
-or newer. App 0.2.5 bundles GOWS 2026.11.1. Check **WAHA → Version** on
-your installation. Live Home Assistant/WhatsApp verification is pending.
+or newer. The [bundled app](../waha/Dockerfile) uses GOWS 2026.11.1.
+Check **WAHA → Version** on your installation. Live Home Assistant/WhatsApp
+verification is pending.
 Read the [live test checklist](GUEST_GROUP_HA_TEST.md) before enabling this
 feature on a real account.
 

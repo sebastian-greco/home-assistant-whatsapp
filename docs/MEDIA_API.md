@@ -26,7 +26,7 @@ unavailable; it does not erase already staged or cached content.
 
 Retrieval and sending require a loaded, working WAHA **GOWS 2026.9.1 or newer**
 session. This conservative floor is checked on each operation. The repository
-app pins [GOWS 2026.11.1 by digest](../waha/Dockerfile) in app 0.2.5.
+app pins [GOWS 2026.11.1 by digest](../waha/Dockerfile).
 Its configuration selects GOWS, stores WAHA files under
 `/data/media` with `WHATSAPP_FILES_LIFETIME=86400`, and sets
 `WHATSAPP_DOWNLOAD_MEDIA`, `WAHA_EVENTS_DOWNLOAD_MEDIA`, and

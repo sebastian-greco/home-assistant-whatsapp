@@ -122,6 +122,21 @@ async def test_get_server() -> None:
     assert session.requests[0]["headers"]["X-Api-Key"] == "secret-api-key"
 
 
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+async def test_authenticated_requests_reject_redirects(status):
+    session = FakeSession(FakeResponse(status, {"version": "unexpected"}))
+    with pytest.raises(api.WahaResponseError, match="redirects"):
+        await make_client(session).async_get_server()
+    assert session.requests[0]["allow_redirects"] is False
+
+
+async def test_api_error_does_not_echo_key():
+    session = FakeSession(FakeResponse(403, {"message": "Refused secret-api-key"}))
+    with pytest.raises(api.WahaAuthenticationError) as error:
+        await make_client(session).async_get_server()
+    assert "secret-api-key" not in str(error.value)
+
+
 @pytest.mark.asyncio
 async def test_get_configured_session() -> None:
     """The configured session is resolved from the WAHA session list."""

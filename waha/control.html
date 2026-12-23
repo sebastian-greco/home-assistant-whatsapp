@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>WAHA</title>
-    <style>
+    <style nonce="__CSP_NONCE__">
       :root {
         color-scheme: light dark;
         --bg: #0b141a;
@@ -31,6 +31,7 @@
       p { margin: 6px 0 0; }
       .eyebrow { color: var(--green-2); font-weight: 700; letter-spacing: .09em; text-transform: uppercase; font-size: 12px; }
       .muted { color: var(--muted); }
+      .help p + p { margin-top: 14px; }
       .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
       .card { grid-column: span 12; background: color-mix(in srgb, var(--card) 94%, transparent); border: 1px solid var(--line); border-radius: 16px; padding: 20px; box-shadow: 0 16px 46px rgba(0,0,0,.18); }
       .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 18px; }
@@ -82,13 +83,13 @@
         <article class="card help">
           <h2>Debugging</h2>
           <p class="muted">Start, stop, and restart the WhatsApp session here. Container-level start/stop and full logs remain in Settings → Apps → WAHA.</p>
-          <p class="muted" style="margin-top:14px">The native WAHA dashboard is available only when port 3000 is explicitly exposed in the app’s Network settings.</p>
+          <p class="muted">The native WAHA dashboard is available only when port 3000 is explicitly exposed in the app’s Network settings.</p>
         </article>
       </section>
       <footer>Experimental private integration. WAHA uses an unofficial WhatsApp protocol; keep a dedicated, recoverable number.</footer>
     </main>
     <div id="qr"><article><h2>Link WhatsApp</h2><p>WhatsApp → Linked devices → Link a device</p><img alt="WhatsApp linking QR code" /><button id="closeQr">Close</button></article></div>
-    <script>
+    <script nonce="__CSP_NONCE__">
       const $ = (id) => document.getElementById(id);
       const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
       const api = async (path, options) => { const response = await fetch(path, options); const data = await response.json(); if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`); return data; };

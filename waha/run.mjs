@@ -116,13 +116,16 @@ export function run({
   }
   mkdirImpl("/data/sessions", { recursive: true });
   mkdirImpl("/data/media", { recursive: true });
-  Object.assign(processImpl.env, env);
+  // Only the parent registers discovery. Neither child needs Supervisor access.
+  const childEnv = { ...env };
+  delete childEnv.SUPERVISOR_TOKEN;
+  delete childEnv.HASSIO_TOKEN;
   const apiKey = env.WAHA_API_KEY;
   const sessionName = env.HA_WAHA_SESSION_NAME;
 
   function safeError(error) {
     let message = String(error.message || error);
-    for (const secret of [apiKey, env.SUPERVISOR_TOKEN]) {
+    for (const secret of [apiKey, env.SUPERVISOR_TOKEN, env.HASSIO_TOKEN]) {
       if (secret) message = message.replaceAll(secret, "[redacted]");
     }
     return message;
@@ -135,7 +138,7 @@ export function run({
 
   function start(command, args, label) {
     const child = spawnImpl(command, args, {
-      env: processImpl.env,
+      env: childEnv,
       stdio: "inherit",
     });
     children.add(child);

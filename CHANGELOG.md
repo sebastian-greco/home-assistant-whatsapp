@@ -5,6 +5,15 @@ All notable changes are documented here. This project follows
 
 ## [Unreleased]
 
+### Security
+
+- Reject redirects on authenticated WAHA requests and redact the API key
+  from server error messages. Configure the final WAHA API URL directly.
+  A redirected send has an unknown outcome and may already have reached
+  the recipient.
+- Audit the locked development dependencies in CI. Home Assistant Core
+  supplies its own runtime libraries and needs separate updates.
+
 ## [1.10.3] - 2026-12-23
 
 ### Fixed
@@ -451,3 +460,4 @@ automatic download defaults. Live HA/WhatsApp verification remains required.
 [1.10.0]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.10.0
 [1.10.1]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.10.1
 [1.10.2]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.10.2
+[1.10.3]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.10.3

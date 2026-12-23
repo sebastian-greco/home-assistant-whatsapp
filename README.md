@@ -12,8 +12,8 @@ own hardware and connects to WhatsApp as a linked device.
 ## Requirements
 
 You need Home Assistant **2026.7.0 or newer**, [HACS](https://www.hacs.xyz/),
-a phone with the dedicated WhatsApp account, and a WAHA server. Choose one
-setup path.
+a phone with the dedicated WhatsApp account, and a WAHA server. Keep Core
+updated for security fixes to its HTTP libraries. Choose one setup path.
 
 | Your setup | What to install |
 | --- | --- |
@@ -73,8 +73,9 @@ and [downloading an integration](https://www.hacs.xyz/docs/use/repositories/dash
 2. Open **Settings → Devices & services → Add integration → WAHA WhatsApp**.
 3. Enter the WAHA base URL (for example `http://192.168.1.20:3000` on a
    trusted LAN, without `/api` or `/dashboard`), API key and exact session
-   name (usually `default`). The key must allow reading and updating the
-   session. The integration registers a signed, local-only webhook.
+   name (usually `default`). Use the final URL because authenticated requests
+   reject redirects. The key must allow reading and updating the session.
+   The integration registers a signed, local-only webhook.
 
 ## Add contacts
 
@@ -151,7 +152,8 @@ before enabling it. Live verification is still pending.
 | Symptom | What to check |
 | --- | --- |
 | No WAHA integration card | Confirm the HACS **download** finished, restart Home Assistant, then restart the app for discovery. For an external server, add the integration manually. |
-| App online but session stuck at `STARTING` or `FAILED` | Check the app log for `Client outdated (405)`. [Update the app in place](waha/DOCS.md#upgrade-the-app). App 0.2.5 bundles GOWS 2026.11.1. Preserve the session and API key. |
+| App online but session stuck at `STARTING` or `FAILED` | Check the app log for `Client outdated (405)`. [Update the app in place](waha/DOCS.md#upgrade-the-app). App 0.2.5 introduced GOWS 2026.11.1. Preserve the session and API key. |
+| Sidebar returns `403` | Open WAHA from Home Assistant as an administrator. The [sidebar requires Supervisor ingress](waha/DOCS.md#controls-and-logs). Leave the host ports closed. |
 | No notify target | Add a recipient to the connected integration. Check the actual entity ID and look for `waha_whatsapp` errors under **Settings → System → Logs**. |
 | Sends work but messages, reactions or votes never arrive | Update the HACS integration and restart Home Assistant. Version 1.10.3 fixes callbacks on custom Core ports. [Check the webhook route](docs/VERIFY.md#check-the-webhook-route) and test with a fresh message or poll. |
 
@@ -182,14 +184,19 @@ on-demand retrieval.
 ## Versions and development
 
 See the [integration changelog](CHANGELOG.md), [app changelog](waha/CHANGELOG.md)
-and [release procedure](RELEASING.md). For local checks, use Python 3.14.2
-or newer, uv and Node.js.
+and [release procedure](RELEASING.md). The project requires Python 3.14.2
+or newer. CI uses Python 3.14, uv 0.14.0 and Node.js 24.24.0.
+
+`uv audit --locked` checks the development packages in `uv.lock` and needs
+network access. Home Assistant supplies the integration's runtime libraries.
+The [app build scans the container separately](RELEASING.md#dependency-updates-and-checks).
 
 ```bash
-uv run ruff check .
-uv run python scripts/check_version.py
-uv run python -m compileall -q custom_components tests
-uv run pytest
+uv audit --locked
+uv run --locked ruff check .
+uv run --locked python scripts/check_version.py
+uv run --locked python -m compileall -q custom_components tests
+uv run --locked pytest
 node --check waha/run.mjs
 node --check waha/control.mjs
 node --check waha/discovery.mjs

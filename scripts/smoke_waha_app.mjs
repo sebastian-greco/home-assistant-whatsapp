@@ -19,10 +19,12 @@ if (!image) {
 const id = randomBytes(8).toString("hex");
 const container = `ha-waha-smoke-${id}`;
 const volume = `${container}-data`;
+const network = `${container}-ingress`;
 const apiKey = randomBytes(24).toString("hex");
 const fixtureDir = mkdtempSync(join(tmpdir(), "ha-waha-smoke-"));
 const optionsPath = join(fixtureDir, "options.json");
 let createdVolume = false;
+let createdNetwork = false;
 let createdContainer = false;
 
 function docker(...args) {
@@ -57,12 +59,28 @@ function addresses() {
 async function request(base, path, { authenticated = true, ...init } = {}) {
   return fetch(`${base}${path}`, {
     ...init,
+    redirect: "error",
     headers: {
       ...(authenticated ? { "X-Api-Key": apiKey } : {}),
       ...init.headers,
     },
     signal: AbortSignal.timeout(5000),
   });
+}
+
+function healthy() {
+  return JSON.parse(docker("exec", container, "curl", "-fsS", "--max-time", "5",
+    "http://127.0.0.1:8099/health")).status === "ok";
+}
+
+function ingress(path) {
+  // Simulate the Supervisor peer without adding a test bypass to the app.
+  return docker(
+    "run", "--rm", "--platform", "linux/amd64", "--network", network,
+    "--ip", "172.30.32.2", "--entrypoint", "curl", image,
+    "-fsS", "--max-time", "10", "-H", "X-Ingress-Path: /api/hassio_ingress/smoke",
+    `http://${container}:8099${path}`,
+  );
 }
 
 async function waitFor(check, description) {
@@ -99,27 +117,30 @@ try {
   }), { mode: 0o600 });
   docker("volume", "create", volume);
   createdVolume = true;
+  docker("network", "create", "--subnet", "172.30.32.0/29", network);
+  createdNetwork = true;
   docker(
     "run", "--detach", "--platform", "linux/amd64", "--name", container,
+    "--network", network, "--ip", "172.30.32.3",
     "--mount", `type=volume,source=${volume},target=/data`,
     "--mount", `type=bind,source=${optionsPath},target=/data/options.json,readonly`,
     "--publish", "127.0.0.1::3000", "--publish", "127.0.0.1::8099", image,
   );
   createdContainer = true;
-  let { api, control } = addresses();
+  const { api, control } = addresses();
   const ingressHeaders = { "X-Ingress-Path": "/api/hassio_ingress/smoke" };
 
-  await waitFor(async () => (await request(control, "/health")).ok, "app health");
+  await waitFor(healthy, "app health");
+  assert.equal(docker("exec", container, "node", "--version"), "v24.24.0");
   const version = await (await request(api, "/api/version")).json();
   assert.equal(version.version, expectedVersion);
   assert.equal(version.engine, "GOWS");
   assert.equal(version.tier, "CORE");
   assert.equal((await request(api, "/api/version", { authenticated: false })).status, 401);
   assert.equal((await request(control, "/", { authenticated: false })).status, 403);
-  assert.equal((await request(control, "//", { headers: ingressHeaders })).status, 200);
-  const overview = await request(control, "/control/overview", { headers: ingressHeaders });
-  assert.equal(overview.status, 200);
-  const overviewBody = await overview.text();
+  assert.equal((await request(control, "//", { authenticated: false, headers: ingressHeaders })).status, 403);
+  assert.match(ingress("//"), /<script nonce="[^"]+">/);
+  const overviewBody = ingress("/control/overview");
   assert.ok(!overviewBody.includes(apiKey), "Sidebar must not expose the API key");
   assert.equal(JSON.parse(overviewBody).version.version, expectedVersion);
   const dashboard = await request(api, "/dashboard/", {
@@ -141,13 +162,14 @@ try {
 
   docker("restart", "--timeout", "20", container);
   // Docker may reassign ephemeral host ports after a container restart.
-  ({ api, control } = addresses());
-  await waitFor(async () => (await request(control, "/health")).ok, "health after restart");
-  await waitForSession(api, "after restart");
-  const restored = await (await request(api, "/api/sessions?all=true")).json();
+  const { api: restartedApi } = addresses();
+  await waitFor(healthy, "health after restart");
+  await waitForSession(restartedApi, "after restart");
+  const restored = await (await request(restartedApi, "/api/sessions?all=true")).json();
   const matching = restored.filter((session) => session.name === "default");
   assert.equal(matching.length, 1, "Restart must not duplicate the configured session");
   assert.equal(matching[0].config?.metadata?.appSmoke, id);
+  assert.ok(!ingress("/control/overview").includes(id), "Sidebar must not expose session metadata");
   const logs = containerLogs();
   assert.ok(!logs.includes(apiKey), "Startup must not log the configured API key");
   assert.doesNotMatch(logs, /Client outdated \(405\)/i, "WhatsApp rejected the bundled client");
@@ -170,6 +192,9 @@ try {
   }
   if (createdVolume) {
     try { docker("volume", "rm", volume); } catch { process.exitCode = 1; }
+  }
+  if (createdNetwork) {
+    try { docker("network", "rm", network); } catch { process.exitCode = 1; }
   }
   rmSync(fixtureDir, { recursive: true, force: true });
 }

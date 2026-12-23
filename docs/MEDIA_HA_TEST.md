@@ -5,8 +5,9 @@ No production HA runtime, app, connection options, or WhatsApp account was
 changed for this implementation. Source tests and synthetic fixtures do not
 constitute a live WhatsApp end-to-end test.
 
-1. Confirm app 0.2.5 (or an external server with `WAHA_BASE_URL` matching
-   the integration origin), and a working GOWS 2026.9.1 or newer session. Keep the
+1. Confirm a working GOWS 2026.9.1 or newer session and a `WAHA_BASE_URL`
+   matching the integration origin. The [HAOS app](../waha/DOCS.md#upgrade-the-app)
+   configures this origin automatically starting with app 0.2.4. Keep the
    connection option **Enable authenticated media transport** off until a
    controlled test window. Keep the app's `download_media` option false and
    verify event/API auto-download defaults remain false.
