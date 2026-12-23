@@ -7,7 +7,8 @@ import json
 from collections.abc import Mapping
 from datetime import timedelta
 from functools import partial
-from time import time
+from itertools import count
+from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -19,6 +20,7 @@ from .test_guest_manager import BOT, GROUP, GUEST, make_manager
 
 api = load_integration_module("api")
 recovery = load_integration_module("guest_recovery")
+webhook = load_integration_module("guest_webhook")
 
 
 class Timer:
@@ -51,7 +53,7 @@ def change(kind="join", *, user=GUEST, event_id="join-1"):
         "payload": {
             "group": {"id": GROUP},
             "type": kind,
-            "timestamp": time(),
+            "timestamp": webhook.time.time(),
             "participants": [
                 {"id": user, "role": "left" if kind == "leave" else "participant"}
             ],
@@ -64,7 +66,13 @@ def add_guest(client, guest=GUEST, *, pn=None):
 
 
 @pytest.fixture
-async def env():
+async def env(monkeypatch):
+    # Pin the order of callbacks and roster reads even on a coarse host clock.
+    # Tests that exercise equal timestamps set them explicitly.
+    ticks = count(1_800_000_000_001)
+    clock = SimpleNamespace(time=lambda: next(ticks) / 1000, monotonic=monotonic)
+    for name in ("guest_manager", "guest_registry", "guest_webhook"):
+        monkeypatch.setattr(load_integration_module(name), "time", clock)
     timer = Timer()
     manager, client, store, events = make_manager(schedule=timer.schedule)
     client.async_refresh_groups = AsyncMock()
