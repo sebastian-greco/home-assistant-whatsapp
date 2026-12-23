@@ -705,3 +705,25 @@ async def test_non_json_success_is_unknown_without_retry() -> None:
     result = await make_client(session).async_send_text("393331234567", "Hello")
     assert result.outcome == "unknown"
     assert len(session.requests) == 1
+
+
+async def test_refresh_groups_uses_only_an_authenticated_session_path():
+    session = FakeSession(FakeResponse(200, {"success": True}))
+    client = make_client(session)
+    client.session_name = "house/a ?"
+    await client.async_refresh_groups()
+    [request] = session.requests
+    assert request["method"] == "POST"
+    assert (
+        request["url"] == "http://waha.internal:3000/api/house%2Fa%20%3F/groups/refresh"
+    )
+    assert request["headers"]["X-Api-Key"] == "secret-api-key"
+    assert request["allow_redirects"] is False
+    assert request["json"] is None
+
+
+@pytest.mark.parametrize("body", [None, False, {}, {"success": 1}, {"success": False}])
+async def test_refresh_groups_requires_explicit_confirmation(body):
+    client = make_client(FakeSession(FakeResponse(200, body)))
+    with pytest.raises(api.WahaResponseError, match="group refresh"):
+        await client.async_refresh_groups()

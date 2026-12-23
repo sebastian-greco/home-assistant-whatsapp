@@ -145,7 +145,9 @@ in your automation.
 Group polls are unsupported. [General groups](docs/CHANNEL_API.md#explicit-general-groups)
 leave membership unchanged. The separate [managed guest group](docs/GUEST_GROUPS.md)
 can create a group and manage roles. Review its [live test checklist](docs/GUEST_GROUP_HA_TEST.md)
-before enabling it. Live verification is still pending.
+before enabling it. From integration 1.10.5, it checks participant changes
+immediately, [retries delayed updates](docs/GUEST_GROUPS.md#when-membership-changes)
+and checks again on reconnect and every 30 minutes. Live verification is pending.
 
 ## Troubleshooting
 

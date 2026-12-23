@@ -8,9 +8,8 @@ administrator deliberately chooses to create a test group and has read the
 previewed recipients. Never use a household production group for first
 verification.
 
-Status: included in integration version 1.5.0, but no live HA/WhatsApp trial
-has yet been performed. Completing this checklist is a rollout gate, not a
-claim that testing already succeeded. Unit tests do not replace this trial.
+Managed groups shipped in 1.5.0. The full live checklist, including
+automatic recovery in 1.10.5, remains pending.
 
 ## Before the first write
 
@@ -24,8 +23,8 @@ claim that testing already succeeded. Unit tests do not replace this trial.
    2026.11.1. Check external WAHA installations independently.
    The integration rejects lower versions because required membership
    security controls are unavailable there.
-3. Confirm the installed HACS integration is version 1.5.0 or newer and
-   contains managed guest groups. The HAOS app has its own version; its
+3. For the recovery checks, confirm the installed HACS integration is
+   version 1.10.5 or newer. The HAOS app has its own version. Its
    `waha-v...` tag is not the HACS integration version.
 4. Prepare at least one test Home Assistant administrator mapped to one
    `person.*` entity and one WhatsApp recipient in this WAHA entry. Review all
@@ -149,6 +148,23 @@ by their mutable display name.
    Confirm the raw direct `send_message` action is not used as a fallback for
    a failed member route.
 
+## Automatic recovery checks
+
+1. Keep the event listener open before approving a test join. Record the
+   approval time and check for one confirmed join. Avoid manual refreshes
+   or membership queries during this check because they can change the result.
+2. If the list lags, check `managed_guest_group.recovery` in diagnostics.
+   Look for `pending_participants`, `retry_scheduled`, `refresh_attempts`,
+   `refresh_failures` and `exhausted`. A normal immediate join needs no cache
+   refresh. A delayed join should appear once with `source: reconciliation`.
+3. During a controlled test-session interruption, make one harmless test
+   membership change. Verify the roster is checked when the same session
+   returns to `WORKING`. Check the observed time and confirm there is no
+   duplicate event when the next 30-minute check runs.
+4. Repeat with a departure. Verify the old private route fails and that
+   guest routing is unavailable if the departure remains disputed. Keep
+   individual contact notifications separate throughout.
+
 ## Troubleshooting and evidence
 
 Check the `managed_guest_group` diagnostics summary for `ready`, `confirmed`,
@@ -164,6 +180,7 @@ or closed counts. Common reasons include:
 | `unsafe_group_settings` / `bot_admin_unconfirmed` | Restore the required WhatsApp settings/role manually, then wait for re-verification. |
 | `unexpected_group_admin` | Remove or demote the unreviewed admin in WhatsApp, or review their HA mapping if they are an intended administrator; then wait for re-verification. |
 | `guest_webhook_unavailable` | Confirm the private WAHA webhook is healthy and the external server accepts the required events. |
+| `guest_departure_unconfirmed` | Compare the roster in WhatsApp with WAHA. Check the recovery counters and wait for confirmation before using guest routes. |
 | `group_create_outcome_unknown` | Stop; do not retry creation. Use reviewed recovery if available or ask the maintainer. |
 | `guest_registry_unavailable` | Do not toggle/reinstall or create a replacement group. Restore matching integration data from a trusted backup or contact the maintainer. |
 

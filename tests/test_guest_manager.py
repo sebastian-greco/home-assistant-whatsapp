@@ -117,7 +117,9 @@ def make_entry(preview, *, enabled=True, fingerprint=True):
     )
 
 
-def make_manager(client=None, store=None, *, enabled=True, fingerprint=True):
+def make_manager(
+    client=None, store=None, *, enabled=True, fingerprint=True, schedule=None
+):
     preview = make_preview()
     entry = make_entry(preview, enabled=enabled, fingerprint=fingerprint)
     client = client or FakeClient()
@@ -137,6 +139,7 @@ def make_manager(client=None, store=None, *, enabled=True, fingerprint=True):
         registry,
         preview_provider=preview_provider,
         publish=events.append,
+        schedule=schedule,
     )
     return manager, client, store, events
 

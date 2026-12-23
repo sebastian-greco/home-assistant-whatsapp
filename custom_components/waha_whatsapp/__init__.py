@@ -594,16 +594,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: WahaConfigEntry) -> bool
     if guest_events_subscribed:
         status = await guest_manager.async_setup()
         guest_callbacks_ready = True
-        if status["ready"]:
-            try:
-                current_session = await client.async_get_session()
-            except WahaError:
-                guest_manager.suspend("unverified_bot_account")
-            else:
-                if current_session.account_id:
-                    guest_inbound_manager.update_verified_bot_jid(
-                        current_session.account_id
-                    )
+        if status["ready"] and guest_registry.bound_account_jid:
+            guest_inbound_manager.update_verified_bot_jid(
+                guest_registry.bound_account_jid
+            )
     else:
         await guest_registry.async_start()
         guest_manager.disable_events(
@@ -643,36 +637,43 @@ async def async_setup_entry(hass: HomeAssistant, entry: WahaConfigEntry) -> bool
     entry.async_on_unload(channel_registry.stop)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     if guest_events_subscribed:
-
-        async def _async_periodic_guest_refresh(_now) -> None:
-            """Reconcile missed participant events without changing other channels."""
-            result = await guest_manager.async_reconcile(force=True)
-            if result["ready"]:
-                try:
-                    current_session = await client.async_get_session()
-                except WahaError:
-                    guest_manager.suspend("unverified_bot_account")
-                else:
-                    if current_session.account_id:
-                        guest_inbound_manager.update_verified_bot_jid(
-                            current_session.account_id
-                        )
-
-        entry.async_on_unload(
-            async_track_time_interval(
-                hass,
-                _async_periodic_guest_refresh,
-                timedelta(minutes=5),
-            )
-        )
+        _track_guest_recovery(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+def _track_guest_recovery(hass: HomeAssistant, entry: WahaConfigEntry) -> None:
+    """Own fallback checks and cleanup for a subscribed managed group."""
+    guest_manager = entry.runtime_data.guest_manager
+    guest_inbound_manager = entry.runtime_data.guest_inbound_manager
+    guest_registry = entry.runtime_data.guest_registry
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, guest_manager.async_stop)
+    )
+
+    async def _async_periodic_guest_refresh(_now) -> None:
+        """Reconcile missed participant events without changing other channels."""
+        result = await guest_manager.async_reconcile(force=True)
+        if result["ready"] and guest_registry.bound_account_jid:
+            guest_inbound_manager.update_verified_bot_jid(
+                guest_registry.bound_account_jid
+            )
+
+    entry.async_on_unload(
+        async_track_time_interval(
+            hass,
+            _async_periodic_guest_refresh,
+            timedelta(minutes=30),
+        )
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: WahaConfigEntry) -> bool:
     """Unload a WAHA WhatsApp config entry."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
+        if guest_manager := getattr(entry.runtime_data, "guest_manager", None):
+            await guest_manager.async_stop()
         if activity := getattr(entry.runtime_data, "activity_manager", None):
             await activity.async_stop()
         # A replacement runtime must not read or overwrite this ledger until
@@ -1459,6 +1460,10 @@ async def _async_handle_waha_webhook(
     if event_name == "session.status":
         if activity_manager is not None:
             await activity_manager.async_handle_session_status(payload)
+        if guest_callbacks_ready:
+            account = await guest_manager.async_handle_session_status(payload)
+            if account:
+                guest_inbound_manager.update_verified_bot_jid(account)
     elif event_name in ("poll.vote", "poll.vote.failed"):
         await manager.async_handle_payload(payload)
     elif isinstance(event_name, str) and event_name.startswith("group.v2."):

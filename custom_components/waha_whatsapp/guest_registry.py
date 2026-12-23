@@ -616,6 +616,16 @@ class GuestRegistry:
             if participant_id not in retained:
                 del data["participants"][participant_id]
 
+    def active_aliases(self) -> dict[str, frozenset[str]]:
+        """Index verified aliases for comparing participant hints across PN/LID."""
+        known = {}
+        for member in self._data["memberships"].values():
+            if member["status"] == "active":
+                participant = self._data["participants"][member["participant_id"]]
+                aliases = frozenset(participant["aliases"])
+                known.update(dict.fromkeys(aliases, aliases))
+        return known
+
     def resolve_member(
         self, alias: str, *, occurred_at: float | None = None
     ) -> dict[str, Any] | None:

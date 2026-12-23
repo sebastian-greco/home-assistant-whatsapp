@@ -1,7 +1,7 @@
 # Managed guest-group event and action API
 
-This reference describes the managed-group contract in integration version
-1.5.0. Live WAHA behavior has not yet been validated. See the
+This reference covers the managed-group contract introduced in 1.5.0 and
+roster recovery in 1.10.5. Live verification is pending. See the
 [user guide](GUEST_GROUPS.md), [automation guide](GUEST_GROUP_AUTOMATIONS.md),
 and [manual live test](GUEST_GROUP_HA_TEST.md).
 
@@ -295,6 +295,36 @@ download media during event publication or expose its URL or binary data.
 Integration 1.8.0 adds optional `message.attachments` and the authenticated
 [media API](MEDIA_API.md). Retrieval and staging revalidate the current group,
 sender membership and exact route; media sends retain the private-route guards.
+
+## Roster recovery
+
+Integration 1.10.5 reads the saved group's roster immediately on an
+authenticated participant callback. A current, well-formed change for the
+configured session and group can trigger additional checks if WAHA has not
+yet applied it. Older callbacks still prompt a read. Join requests do not
+establish membership.
+
+1. Recheck after two seconds. If the verified list still disagrees, request a
+   [WAHA group cache refresh](https://waha.devlike.pro/docs/how-to/groups/#refresh-groups)
+   and read again on success. This operation fetches all groups for the
+   session. It does not change participants, settings or permissions.
+2. Share a retry timer across pending participants. Allow at most one cache
+   refresh per retry sequence and one attempt per 120 seconds per running
+   entry, including failures. Continue with delays of 5, 15, 45 and 120
+   seconds while unresolved. New changes can start a new sequence. The
+   integration logs a warning if refresh fails, the result still disagrees,
+   or the retries run out.
+3. Check on startup, on signed `session.status` callbacks reporting
+   `WORKING` for this session and every 30 minutes. These checks can find
+   changes missed during an outage. A complete leave and rejoin between
+   observations may be invisible.
+
+The integration persists verified changes before publishing. Changes first
+confirmed by a later read have `source: reconciliation` and
+`occurred_at: null`. A refresh response alone cannot establish membership.
+An unresolved departure suspends guest routing with
+`guest_departure_unconfirmed`. Retry state and diagnostic counters are
+in memory and reset on reload. Existing event and action schemas are unchanged.
 
 ## Query current membership
 
