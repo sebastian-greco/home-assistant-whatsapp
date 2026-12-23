@@ -23,8 +23,10 @@ for code that subscribes to it. Other HA code can publish the same event name.
 
 - Home Assistant 2026.7.0 or newer, as declared by HACS; use a supported HA
   installation. Repository checks use Python 3.14.2 or newer.
-- Existing direct text/poll paths retain their existing backend requirements.
-  Outbound observation and correlated text sends add no backend endpoint.
+- For an [external WAHA server](../README.md#connect-an-external-waha-server),
+  configure the final base URL. The integration does not follow HTTP redirects
+  on authenticated requests. Outbound observation and correlated text sends
+  add no backend endpoint.
 - General groups and their mention parser require **WAHA GOWS 2026.8.2 or
   newer**, including builds with a `+haos` suffix. The exact group, connected
   account, and v2 roster must be verifiable. Other engines fail closed.
@@ -153,10 +155,13 @@ They contain no executable action mapping. Quoted text observations preserve
 the caller's opaque `message.in_reply_to` token.
 
 `status` is `accepted`, `failed`, or `unknown`. Acceptance means the HTTP send
-returned successfully; no message ID is required. Transport timeouts,
-connection interruption, malformed/uncertain results, and server errors are
-uncertain. Definite client rejections are failed. A redacted observation adds
-`content_redacted: true` and omits text and poll options, retaining only safe
+returned successfully. No message ID is required. Timeouts, interrupted
+connections, malformed responses, HTTP redirects and server errors leave the
+outcome `unknown`. WAHA may have accepted a send before returning a redirect.
+Check the chat before retrying. Definite client rejections produce `failed`.
+
+A redacted observation adds `content_redacted: true` and omits text and
+poll options, retaining only safe
 routing/correlation metadata and message kind. `message.id` can be null when
 tracking failed after acceptance. Consumers must represent unknown outcomes
 and observation gaps rather than invent a confirmed sent message.

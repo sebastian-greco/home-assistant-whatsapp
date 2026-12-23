@@ -10,13 +10,18 @@ The repository contains two independently versioned deliverables:
 Integration releases use `vMAJOR.MINOR.PATCH`. App releases use
 `waha-vMAJOR.MINOR.PATCH`. Never move or reuse a published tag.
 
-Every push to `main` that changes `waha/` builds and publishes the app image.
-Pull requests build it without publishing. Bump the app version whenever its
-runtime image changes; documentation-only edits do not require a bump.
+The [app workflow](.github/workflows/build-waha.yml) runs for changes under
+`waha/`, to `scripts/smoke_waha_app.mjs` or to the workflow itself. Pull
+requests and manual runs build and check the app. A push to `main` also
+publishes the image after those checks pass. Even a documentation-only
+change under `waha/` triggers this workflow. Bump the app version whenever
+the runtime image changes.
 
 ## Release procedure
 
 1. Update the integration and/or app versions in all matching metadata files.
+   After changing the integration version, run `uv lock` and include the
+   updated `uv.lock` so the locked validation commands work from a clean checkout.
 2. Update the root and/or app changelog.
 3. Run the [validation commands](README.md#versions-and-development).
 4. Commit and push to `main`, then wait for all validation and image builds.
@@ -24,7 +29,7 @@ runtime image changes; documentation-only edits do not require a bump.
    prefix. When releasing both components, publish the app tag first.
 
    ```bash
-   uv run python scripts/check_version.py "waha-v${APP_VERSION:?}" &&
+   uv run --locked python scripts/check_version.py "waha-v${APP_VERSION:?}" &&
      git tag -a "waha-v$APP_VERSION" -m "Release WAHA app $APP_VERSION" &&
      git push origin "waha-v$APP_VERSION"
    ```
@@ -33,13 +38,42 @@ runtime image changes; documentation-only edits do not require a bump.
    without the prefix and publish the HACS tag.
 
    ```bash
-   uv run python scripts/check_version.py "v${INTEGRATION_VERSION:?}" &&
+   uv run --locked python scripts/check_version.py "v${INTEGRATION_VERSION:?}" &&
      git tag -a "v$INTEGRATION_VERSION" -m "Release WAHA WhatsApp $INTEGRATION_VERSION" &&
      git push origin "v$INTEGRATION_VERSION"
    ```
 
 The release workflow verifies each tag against the appropriate version file
 before creating the GitHub release.
+
+## Dependency updates and checks
+
+The pins keep builds on reviewed versions until someone updates them.
+When applying a security update, change the relevant pins together.
+
+- **Python** — Update any affected minimum in `pyproject.toml`, then run
+  `uv lock --upgrade-package PACKAGE` for the affected package. Review
+  `uv.lock` and rerun the [validation commands](README.md#versions-and-development).
+  The [validation workflow](.github/workflows/validate.yml) fails if the lock
+  is stale or the audit reports a finding. Home Assistant manages the
+  integration's runtime packages separately.
+- **App** — Update the Linux amd64 image digest with its tag in
+  [the Dockerfile](waha/Dockerfile). Keep the [smoke test](scripts/smoke_waha_app.mjs)
+  and [metadata tests](tests/test_waha_app_metadata.py) in sync with the
+  WAHA and Node.js versions. For Node.js, also update `NODE_VERSION`, both
+  workflows' `node-version` values and the README. Advance `DEBIAN_SNAPSHOT`
+  to include newer Debian fixes. Rebuilding with the old date keeps the
+  same package set.
+- **CI** — Update GitHub Action commit hashes with their version comments.
+  Refresh the HACS and Hassfest image digests directly. When changing uv or
+  Grype, update the matching Linux x86-64 archive checksum in the workflow.
+  Keep the uv version in the README in sync with validation.
+
+Review the Grype results in the app build log before merging. High and
+critical findings produce warnings. A scanner error fails the job. The
+separate publish job rebuilds from the same commit with release labels,
+provenance and an SBOM. The scan covers the local verification image.
+To check the published artifact, scan its GHCR digest separately.
 
 ## App smoke test
 
@@ -50,8 +84,10 @@ not use a linked account or HA data for that test. Run
 With WhatsApp connectivity, run
 `WAHA_SMOKE_CHECK_QR=1 node scripts/smoke_waha_app.mjs IMAGE_TAG`
 to also require `SCAN_QR_CODE` on first start and after restart. The script
-removes its temporary container and volume. Neither mode verifies migration
-of a linked account.
+uses a disposable Docker network (`172.30.32.0/29`) to simulate Supervisor
+ingress. Run it on a Docker host where that subnet is free. The script
+removes the test containers, volume and network. Neither mode verifies
+migration of a linked account.
 
 ## Historical release checks
 

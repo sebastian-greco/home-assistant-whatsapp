@@ -95,11 +95,13 @@ test("environment rejects an unsafe discovery hostname before startup writes", (
 });
 
 test("wrapper starts the upstream entrypoint and control child with configured environment", async () => {
-  const f = fixture({ env: { OPTIONS_PATH: "/test/options.json" } });
+  const f = fixture({ env: { OPTIONS_PATH: "/test/options.json", HASSIO_TOKEN: "legacy" } });
   assert.deepEqual(f.reads, [["/test/options.json", "utf8"]]);
   assert.deepEqual(f.directories, [["/data/sessions", { recursive: true }], ["/data/media", { recursive: true }]]);
   assert.deepEqual(f.calls.map(({ command, args }) => [command, args]), [["/entrypoint.sh", []], ["node", ["/ha/control.mjs"]]]);
   assert.ok(f.calls.every(({ config }) => config.stdio === "inherit" && config.env.WAHA_API_KEY === apiKey));
+  assert.ok(f.calls.every(({ config }) => !config.env.SUPERVISOR_TOKEN && !config.env.HASSIO_TOKEN));
+  assert.equal(f.processImpl.env.SUPERVISOR_TOKEN, "test-supervisor-token");
   assert.deepEqual(f.discoveries, [{ apiKey, sessionName: "default" }]);
   f.processImpl.emit("SIGTERM");
   await new Promise(setImmediate);

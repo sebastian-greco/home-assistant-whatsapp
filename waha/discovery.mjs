@@ -25,6 +25,7 @@ export async function registerDiscovery({
 
   const response = await fetchImpl(new URL("/discovery", supervisorUrl), {
     method: "POST",
+    redirect: "error",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",

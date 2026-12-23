@@ -18,6 +18,7 @@ test("publishes private app connection data through Supervisor discovery", async
 
   assert.equal(result, true);
   assert.equal(request.url, "http://supervisor/discovery");
+  assert.equal(request.init.redirect, "error");
   assert.equal(request.init.headers.Authorization, "Bearer supervisor-token");
   assert.deepEqual(JSON.parse(request.init.body), {
     service: "waha_whatsapp",

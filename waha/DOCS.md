@@ -78,11 +78,15 @@ Select **Update** on the app page. Home Assistant restarts the app. Do not
 uninstall the app, delete or clear `/data`, log out the WhatsApp session, or
 change its session name or API key as an upgrade step. The update keeps the
 existing `/data` volume and configured API key, and reuses the stored session
-data. App 0.2.5 upgrades GOWS to 2026.11.1. The HACS integration is
-versioned separately.
+data. The HACS integration is versioned separately.
 
-After the app starts, open the WAHA sidebar panel and check that its version is
-2026.11.1 and the linked session reaches `WORKING`. Confirm
+Check the app version in **Settings → Apps → WAHA for Home Assistant**.
+The sidebar shows the WAHA engine version. App 0.2.5 introduced GOWS
+2026.11.1. App 0.2.6 updates Node.js, Debian packages and sidebar security,
+so the engine version stays at 2026.11.1.
+
+After the app starts, open the WAHA sidebar panel and check that the
+linked session reaches `WORKING`. Confirm
 the discovered **WAHA WhatsApp** integration is still connected. Then use the
 integration to send a harmless test message and a new actionable poll. Select
 its test option and verify the response event. Do not reuse an old poll.
@@ -103,7 +107,15 @@ A linked-session restore has not been verified.
 
 ## Controls and logs
 
-The sidebar control panel covers the normal household workflow: health, version, QR, and session start/stop/restart. Use **Settings → Apps → WAHA for Home Assistant** to start or stop the whole container and inspect full logs.
+Open **WAHA** from the Home Assistant sidebar to check the engine version,
+scan a QR code or start, stop and restart the session. Use **Settings →
+Apps → WAHA for Home Assistant** to start or stop the whole container and
+inspect full logs.
+
+From app 0.2.6, the panel accepts requests only through Supervisor ingress.
+If you see `403`, sign in to Home Assistant as an administrator and reopen
+the panel there. Keep port 8099 private. The container checks its own
+health over loopback. Opening the WAHA API port does not grant panel access.
 
 WAHA's native dashboard does not currently understand Home Assistant's tokenized ingress base path. It is therefore not the default sidebar UI. Only on a trusted private network, for temporary debugging, map container port `3000/tcp` to an unused host port in the Network section, then open `http://HOME_ASSISTANT_IP:PORT/dashboard`. Sign in as `admin` and use the configured API key as the password. Remove the port mapping afterward.
 
