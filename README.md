@@ -158,6 +158,7 @@ and checks again on reconnect and every 30 minutes. Live verification is pending
 | Sidebar returns `403` | Open WAHA from Home Assistant as an administrator. The [sidebar requires Supervisor ingress](waha/DOCS.md#controls-and-logs). Leave the host ports closed. |
 | No notify target | Add a recipient to the connected integration. Check the actual entity ID and look for `waha_whatsapp` errors under **Settings → System → Logs**. |
 | Sends work but messages, reactions or votes never arrive | Update the HACS integration and restart Home Assistant. Version 1.10.3 fixes callbacks on custom Core ports. [Check the webhook route](docs/VERIFY.md#check-the-webhook-route) and test with a fresh message or poll. |
+| `get_media` returns `invalid_media` for forwarded audio | Update the HACS integration to 1.11.1 or newer and restart Home Assistant. Try a fresh test recording. If retrieval still fails, [check the validation warning](docs/MEDIA_API.md#inbound-voice-notes-and-forwarded-audio-without-an-eos-flag). |
 
 Keep port 3000 private and restrict sidebar access to administrators. Enable
 WhatsApp two-step verification and keep the SIM and recovery email accessible.

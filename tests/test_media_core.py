@@ -733,7 +733,7 @@ async def test_announced_oversize_never_requests_backend_download(
 
 
 @pytest.mark.parametrize("eos", [True, False])
-async def test_native_ptt_internal_policy_preserves_original_complete_stream(
+async def test_inbound_audio_internal_policy_preserves_original_complete_stream(
     tmp_path, eos
 ):
     from ._ogg_fixtures import opus
@@ -744,7 +744,7 @@ async def test_native_ptt_internal_policy_preserves_original_complete_stream(
     kind, mime, native = media.sniff_media(original[:4096])
     assert (kind, mime, native) == ("audio", "audio/ogg", True)
     media._validate_ogg(
-        path, native, media._OggValidationPolicy.INBOUND_PTT_COMPLETE_EOF
+        path, native, media._OggValidationPolicy.INBOUND_AUDIO_COMPLETE_EOF
     )
     assert path.read_bytes() == original
     if not eos:
@@ -752,7 +752,7 @@ async def test_native_ptt_internal_policy_preserves_original_complete_stream(
             media._validate_ogg(path, native)
         with pytest.raises(media.MediaError, match="invalid_media"):
             media._validate_ogg(
-                path, False, media._OggValidationPolicy.INBOUND_PTT_COMPLETE_EOF
+                path, False, media._OggValidationPolicy.INBOUND_AUDIO_COMPLETE_EOF
             )
     result = await manager(tmp_path)
     if eos:
@@ -776,7 +776,7 @@ async def test_native_ptt_internal_policy_preserves_original_complete_stream(
     "case",
     invalid_opus_cases(eos=False),
 )
-def test_native_ptt_policy_still_rejects_structural_and_codec_header_damage(
+def test_inbound_audio_policy_still_rejects_structural_and_codec_header_damage(
     tmp_path, eos, case
 ):
     from ._ogg_fixtures import invalid_opus_cases
@@ -795,9 +795,9 @@ def test_native_ptt_policy_still_rejects_structural_and_codec_header_damage(
     assert path.read_bytes() == original
 
 
-@pytest.mark.parametrize("classification", ["audio", None, "document", "image"])
+@pytest.mark.parametrize("classification", [None, "AUDIO", "document", "image"])
 async def test_no_eos_exception_is_not_selected_for_other_inbound_kinds(
-    tmp_path, classification
+    tmp_path, classification, caplog
 ):
     from ._ogg_fixtures import opus
     from .test_media_backend import Response, client
@@ -819,8 +819,100 @@ async def test_no_eos_exception_is_not_selected_for_other_inbound_kinds(
     attachment = (await result.async_observe(incoming, "msg", "direct"))[0]
     with pytest.raises(media.MediaError, match="invalid_media"):
         await result.async_get_media("direct", "msg", attachment["attachment_id"])
+    assert caplog.messages == [
+        "Inbound media rejected stage=ogg policy=strict reason=missing_eos"
+    ]
     assert len(result.client._session.calls) == 2
     assert not list(result.store.path.glob("*.bin"))
+    assert result.store.reservations == 0
+
+
+@pytest.mark.parametrize(
+    ("case", "stage", "reason"),
+    [
+        ("bad_crc", "ogg", "crc"),
+        ("unfinished_packet", "ogg", "incomplete_packet"),
+        ("truncated_tags_vendor", "ogg", "opus_tags"),
+        ("wrong_observed_type", "stream", "mime_mismatch"),
+        ("wrong_bytes", "stream", "mime_mismatch"),
+    ],
+)
+async def test_bound_audio_rejection_logs_only_safe_checks_and_cleans_up(
+    tmp_path, caplog, case, stage, reason
+):
+    from ._ogg_fixtures import five_page_voice_note
+    from .test_media_backend import Response, client
+
+    original = five_page_voice_note(eos=False)
+    incoming = payload(info="audio")
+    incoming["_data"]["Message"]["audioMessage"]["fileLength"] = len(original)
+    if case == "wrong_observed_type":
+        incoming["media"]["mimetype"] = "audio/mpeg"
+        data = original
+    elif case == "wrong_bytes":
+        data = PDF
+    else:
+        data = invalid_opus_cases(eos=False)[case]
+        incoming["_data"]["Message"]["audioMessage"]["fileLength"] = len(data)
+    downloaded = incoming | {
+        "media": {"mimetype": "audio/ogg", "url": "/api/files/private.ogg"}
+    }
+    result = await manager(tmp_path)
+    result.client = client(Response(json.dumps(downloaded).encode()), Response(data))
+    attachment = (await result.async_observe(incoming, "msg", "direct"))[0]
+    with pytest.raises(media.MediaError) as failure:
+        await result.async_get_media("direct", "msg", attachment["attachment_id"])
+    assert failure.value.as_dict() == {
+        "status": "failed",
+        "error": {"code": "invalid_media", "retryable": False},
+    }
+    assert caplog.messages == [
+        f"Inbound media rejected stage={stage} policy=inbound_audio_complete_eof "
+        f"reason={reason}"
+    ]
+    assert caplog.records[0].exc_info is None
+    assert "file" not in result.store.records[attachment["attachment_id"]]
+    assert not list(result.store.path.glob("*.bin"))
+    assert not result.store.leases
+    assert result.store.reservations == 0
+
+
+@pytest.mark.parametrize("classification", ["ptt", "audio"])
+@pytest.mark.parametrize("size_source", ["event", "lookup", "conflict"])
+async def test_whole_page_truncation_checks_both_announced_sizes(
+    tmp_path, caplog, classification, size_source
+):
+    from ._ogg_fixtures import five_page_voice_note, split_pages
+    from .test_media_backend import Response, client
+
+    original = five_page_voice_note(eos=False)
+    truncated = b"".join(split_pages(original)[:-1])
+    incoming = payload(info=classification)
+    lookup = payload(info=classification)
+    lookup["media"]["url"] = "/api/files/voice.ogg"
+    incoming["_data"]["Message"]["audioMessage"]["fileLength"] = (
+        None if size_source == "lookup" else len(original)
+    )
+    lookup["_data"]["Message"]["audioMessage"]["fileLength"] = {
+        "event": None,
+        "lookup": len(original),
+        "conflict": len(truncated),
+    }[size_source]
+    result = await manager(tmp_path)
+    result.client = client(
+        Response(json.dumps(lookup).encode()),
+        Response(truncated, content_length=len(truncated)),
+    )
+    (attachment,) = await result.async_observe(incoming, "msg", "direct")
+    with pytest.raises(media.MediaError, match="invalid_media"):
+        await result.async_get_media("direct", "msg", attachment["attachment_id"])
+    assert caplog.messages == [
+        "Inbound media rejected stage=stream policy=inbound_audio_complete_eof "
+        "reason=size_mismatch"
+    ]
+    assert "file" not in result.store.records[attachment["attachment_id"]]
+    assert not list(result.store.path.glob("*.bin"))
+    assert not result.store.leases
     assert result.store.reservations == 0
 
 
@@ -864,7 +956,7 @@ def test_generated_silence_without_eos_decodes_when_ffmpeg_available(tmp_path):
     no_eos.write_bytes(original)
     media._validate_ogg(complete, True)
     media._validate_ogg(
-        no_eos, True, media._OggValidationPolicy.INBOUND_PTT_COMPLETE_EOF
+        no_eos, True, media._OggValidationPolicy.INBOUND_AUDIO_COMPLETE_EOF
     )
     with pytest.raises(media.MediaError, match="invalid_media"):
         media._validate_ogg(no_eos, True)

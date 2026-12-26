@@ -50,7 +50,7 @@ def test_public_no_eos_fixture_preserves_bytes_and_requires_inbound_policy():
     with pytest.raises(media.MediaError, match="invalid_media"):
         media._validate_ogg(path, True)
     media._validate_ogg(
-        path, True, media._OggValidationPolicy.INBOUND_PTT_COMPLETE_EOF
+        path, True, media._OggValidationPolicy.INBOUND_AUDIO_COMPLETE_EOF
     )
     assert path.read_bytes() == original_bytes
 

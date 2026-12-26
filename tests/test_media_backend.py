@@ -116,7 +116,7 @@ async def test_download_is_exact_on_demand_with_credentials_and_no_redirects():
     async with backend.async_download(result, binding()) as (metadata, chunks):
         content = b"".join([part async for part in chunks])
     assert content == PDF
-    assert metadata == {"mime_type": "application/pdf"}
+    assert metadata == {"mime_type": "application/pdf", "size_bytes": None}
     calls = result._session.calls
     assert len(calls) == 2
     assert calls[0][0][1].endswith(

@@ -434,8 +434,9 @@ async def test_upload_rejects_top_level_compression_before_multipart(tmp_path):
 
 
 @pytest.mark.parametrize("eos", [True, False])
-async def test_exact_bound_native_ptt_eos_or_clean_eof_delivers_original_binary(
-    tmp_path, eos
+@pytest.mark.parametrize(("classification", "voice"), [("ptt", True), ("audio", False)])
+async def test_exact_bound_audio_eos_or_clean_eof_delivers_original_binary(
+    tmp_path, eos, classification, voice
 ):
     import asyncio
     import hashlib
@@ -452,7 +453,7 @@ async def test_exact_bound_native_ptt_eos_or_clean_eof_delivers_original_binary(
         sum(value < 255 for item in pages for value in item[27 : 27 + item[26]]) == 35
     )
     async with http_client(tmp_path) as (client, transport, _):
-        incoming = payload()
+        incoming = payload(info=classification)
         incoming["_data"]["Message"]["audioMessage"]["fileLength"] = len(original)
         downloaded = incoming | {
             "session": "house",
@@ -467,17 +468,23 @@ async def test_exact_bound_native_ptt_eos_or_clean_eof_delivers_original_binary(
         )
         attachment = (await transport.async_observe(incoming, "msg", "direct"))[0]
         assert attachment["kind"] == "audio"
-        assert attachment["voice_note"] is True
+        assert attachment["voice_note"] is voice
         assert attachment["retrievable"] is True
         result = await transport.async_get_media(
             "direct", "msg", attachment["attachment_id"]
         )
         assert result["status"] == "ready"
         assert result["attachment"]["kind"] == "audio"
-        assert result["attachment"]["voice_note"] is True
+        assert result["attachment"]["voice_note"] is voice
         assert result["attachment"]["mime_type"] == "audio/ogg"
         assert result["attachment"]["size_bytes"] == len(original)
         assert result["attachment"]["sha256"] == hashlib.sha256(original).hexdigest()
+        assert (
+            await transport.async_get_media(
+                "direct", "msg", attachment["attachment_id"]
+            )
+            == result
+        )
         finished = asyncio.Event()
         original_download = transport.async_download
 
@@ -529,10 +536,10 @@ async def test_upload_remains_eos_strict_and_cannot_select_inbound_policy(
             content_type="audio/ogg; codecs=opus",
         )
         if mode == "field_policy":
-            data.add_field("ogg_policy", "INBOUND_PTT_COMPLETE_EOF")
+            data.add_field("ogg_policy", "INBOUND_AUDIO_COMPLETE_EOF")
         url = "/api/waha_whatsapp/entry/conversations/direct/media"
         if mode == "query_policy":
-            url += "?ogg_policy=INBOUND_PTT_COMPLETE_EOF"
+            url += "?ogg_policy=INBOUND_AUDIO_COMPLETE_EOF"
         response = await client.post(
             url, data=data, headers={"Authorization": "Bearer test-admin"}
         )

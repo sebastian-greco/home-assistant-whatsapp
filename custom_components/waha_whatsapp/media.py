@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import math
 import os
 import re
@@ -45,17 +46,55 @@ MIME_TYPES = (
     "application/pdf",
 )
 _FILE = re.compile(r"^[a-f0-9]{32}\.bin$")
+_LOGGER = logging.getLogger(__name__)
+
+
+class MediaCheck(Enum):
+    """Fixed stage and reason for local diagnostics, never part of a receipt."""
+
+    ENCODING = ("backend", "content_encoding")
+    METADATA_SIZE = ("backend", "metadata_too_large")
+    METADATA_JSON = ("backend", "invalid_json")
+    MESSAGE = ("backend", "message_binding")
+    SENDER = ("backend", "sender_binding")
+    PARTICIPANT = ("backend", "participant_binding")
+    FILE_URL = ("backend", "unsafe_file_url")
+    CHUNK = ("stream", "invalid_chunk")
+    EMPTY = ("stream", "empty")
+    MIME = ("stream", "mime_mismatch")
+    SIZE = ("stream", "size_mismatch")
+    PAGE = ("ogg", "page_header")
+    SEQUENCE = ("ogg", "sequence")
+    SERIAL = ("ogg", "serial")
+    CONTINUATION = ("ogg", "continuation")
+    LACING = ("ogg", "lacing")
+    BODY = ("ogg", "incomplete_page")
+    CRC = ("ogg", "crc")
+    PACKET_SIZE = ("ogg", "packet_too_large")
+    HEAD = ("ogg", "opus_head")
+    TAGS = ("ogg", "opus_tags")
+    AUDIO = ("ogg", "invalid_audio_packet")
+    PARTIAL = ("ogg", "incomplete_packet")
+    PACKETS = ("ogg", "missing_packets")
+    TRAILING = ("ogg", "data_after_eos")
+    EOS = ("ogg", "missing_eos")
 
 
 class MediaError(Exception):
     """A safe public error with no provider content."""
 
     def __init__(
-        self, code: str, *, retryable: bool = False, http_status: int | None = None
+        self,
+        code: str,
+        *,
+        retryable: bool = False,
+        http_status: int | None = None,
+        check: MediaCheck | None = None,
     ):
         super().__init__(code)
         self.code = code
         self.retryable = retryable
+        self.check = check
         self.http_status = http_status or {
             "not_authorized": 403,
             "invalid_conversation": 404,
@@ -159,7 +198,7 @@ class _OggValidationPolicy(Enum):
     """Internal transport context; clients cannot select a validation policy."""
 
     STRICT = auto()
-    INBOUND_PTT_COMPLETE_EOF = auto()
+    INBOUND_AUDIO_COMPLETE_EOF = auto()
 
 
 def _native_opus_header(packet: bytes) -> bool:
@@ -197,10 +236,10 @@ def sniff_media(head: bytes) -> tuple[str, str, bool]:
     """Establish supported containers from bytes; declarations are not proof."""
     if head.startswith(b"OggS"):
         if len(head) < 28 or head[4] != 0 or not head[5] & 2:
-            raise MediaError("invalid_media")
+            raise MediaError("invalid_media", check=MediaCheck.PAGE)
         count = head[26]
         if not count or len(head) < 27 + count:
-            raise MediaError("invalid_media")
+            raise MediaError("invalid_media", check=MediaCheck.LACING)
         segments = head[27 : 27 + count]
         packet_length = 0
         for segment in segments:
@@ -208,13 +247,13 @@ def sniff_media(head: bytes) -> tuple[str, str, bool]:
             if segment < 255:
                 break
         else:
-            raise MediaError("invalid_media")
+            raise MediaError("invalid_media", check=MediaCheck.PARTIAL)
         packet = head[27 + count : 27 + count + packet_length]
         if len(packet) != packet_length:
-            raise MediaError("invalid_media")
+            raise MediaError("invalid_media", check=MediaCheck.BODY)
         opus = _native_opus_header(packet)
         if packet.startswith(b"OpusHead") and not opus:
-            raise MediaError("invalid_media")
+            raise MediaError("invalid_media", check=MediaCheck.HEAD)
         if not opus and not packet.startswith(b"\x01vorbis"):
             raise MediaError("unsupported_media_type", http_status=415)
         return "audio", "audio/ogg", opus
@@ -270,12 +309,12 @@ def _validate_ogg(
     path: Path,
     native_opus: bool,
     policy: _OggValidationPolicy = _OggValidationPolicy.STRICT,
-) -> None:
-    """Validate bounded Ogg page framing and checksums, without decoding audio.
+) -> bool:
+    """Validate Ogg framing and checksums and return whether EOS was present.
 
     Native voice v1 supports one mono/stereo Opus stream (mapping family zero).
     Packet data remains untrusted: this is transport validation, not sanitizing.
-    Only verified inbound PTT may omit EOS at a clean complete-packet/page EOF
+    Only verified inbound audio may omit EOS at a clean complete-packet/page EOF
     (RFC 7845 section 3). Uploads/outbound staging always keep the strict default.
     """
     sequence, serial, packets = 0, None, 0
@@ -283,63 +322,63 @@ def _validate_ogg(
     ended = False
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
         while header := stream.read(27):
+            if ended:
+                raise MediaError("invalid_media", check=MediaCheck.TRAILING)
             if (
                 len(header) != 27
                 or header[:5] != b"OggS\x00"
-                or ended
                 or header[5] & ~7
                 or bool(header[5] & 2) != (sequence == 0)
-                or bool(header[5] & 1) != bool(partial)
-                or int.from_bytes(header[18:22], "little") != sequence
             ):
-                raise MediaError("invalid_media")
+                raise MediaError("invalid_media", check=MediaCheck.PAGE)
+            if bool(header[5] & 1) != bool(partial):
+                raise MediaError("invalid_media", check=MediaCheck.CONTINUATION)
+            if int.from_bytes(header[18:22], "little") != sequence:
+                raise MediaError("invalid_media", check=MediaCheck.SEQUENCE)
             current_serial = header[14:18]
             if serial is not None and current_serial != serial:
-                raise MediaError("unsupported_media_type", http_status=415)
+                raise MediaError("unsupported_media_type", check=MediaCheck.SERIAL)
             serial = current_serial
             lacing = stream.read(header[26])
             if not lacing or len(lacing) != header[26]:
-                raise MediaError("invalid_media")
+                raise MediaError("invalid_media", check=MediaCheck.LACING)
             content = stream.read(sum(lacing))
             if len(content) != sum(lacing):
-                raise MediaError("invalid_media")
+                raise MediaError("invalid_media", check=MediaCheck.BODY)
             checked = bytearray(header + lacing + content)
             checked[22:26] = b"\0" * 4
             if _ogg_crc(checked) != int.from_bytes(header[22:26], "little"):
-                raise MediaError("invalid_media")
+                raise MediaError("invalid_media", check=MediaCheck.CRC)
             offset = 0
             for length in lacing:
                 partial.extend(content[offset : offset + length])
                 offset += length
                 if len(partial) > CHUNK_BYTES:
-                    raise MediaError("invalid_media")
+                    raise MediaError("invalid_media", check=MediaCheck.PACKET_SIZE)
                 if length < 255:
-                    if native_opus and (
-                        packets == 0
-                        and not _native_opus_header(partial)
-                        or packets == 1
-                        and not _complete_opus_tags(partial)
-                        or packets >= 2
-                        and (
+                    if native_opus:
+                        if packets == 0 and not _native_opus_header(partial):
+                            raise MediaError("invalid_media", check=MediaCheck.HEAD)
+                        if packets == 1 and not _complete_opus_tags(partial):
+                            raise MediaError("invalid_media", check=MediaCheck.TAGS)
+                        if packets >= 2 and (
                             not partial
                             or partial.startswith((b"OpusHead", b"OpusTags"))
-                        )
-                    ):
-                        raise MediaError("invalid_media")
+                        ):
+                            raise MediaError("invalid_media", check=MediaCheck.AUDIO)
                     packets += 1
                     partial.clear()
             sequence += 1
             ended = bool(header[5] & 4)
-    complete_inbound_ptt = (
-        policy is _OggValidationPolicy.INBOUND_PTT_COMPLETE_EOF and native_opus
-    )
-    if (
-        not ended
-        and not complete_inbound_ptt
-        or partial
-        or packets < (3 if native_opus else 2)
+    if partial:
+        raise MediaError("invalid_media", check=MediaCheck.PARTIAL)
+    if packets < (3 if native_opus else 2):
+        raise MediaError("invalid_media", check=MediaCheck.PACKETS)
+    if not ended and not (
+        policy is _OggValidationPolicy.INBOUND_AUDIO_COMPLETE_EOF and native_opus
     ):
-        raise MediaError("invalid_media")
+        raise MediaError("invalid_media", check=MediaCheck.EOS)
+    return ended
 
 
 @dataclass(frozen=True, slots=True)
@@ -879,6 +918,7 @@ class MediaManager:
         declared_type: str | None,
         *,
         ogg_policy: _OggValidationPolicy = _OggValidationPolicy.STRICT,
+        lookup_size: int | None = None,
     ) -> None:
         async with self.store.lock:
             files = [r for r in self.store.records.values() if r.get("file")]
@@ -912,7 +952,7 @@ class MediaManager:
             async with asyncio.timeout(60):
                 async for chunk in chunks:
                     if not isinstance(chunk, bytes) or len(chunk) > CHUNK_BYTES:
-                        raise MediaError("invalid_media")
+                        raise MediaError("invalid_media", check=MediaCheck.CHUNK)
                     size += len(chunk)
                     if size > max_bytes:
                         raise MediaError("media_too_large", http_status=413)
@@ -921,10 +961,12 @@ class MediaManager:
                         head.extend(chunk[: 4096 - len(head)])
                     await _io(self.hass, stream.write, chunk)
             if size == 0:
-                raise MediaError("invalid_media")
+                raise MediaError("invalid_media", check=MediaCheck.EMPTY)
             kind, mime, native_opus = sniff_media(bytes(head))
             if declared_type and declared_type != mime:
-                raise MediaError("invalid_media", http_status=415)
+                raise MediaError(
+                    "invalid_media", http_status=415, check=MediaCheck.MIME
+                )
 
             def sync_file():
                 stream.flush()
@@ -934,7 +976,18 @@ class MediaManager:
             await _io(self.hass, stream.close)
             stream = None
             if mime == "audio/ogg":
-                await _io(self.hass, _validate_ogg, path, native_opus, ogg_policy)
+                ended = await _io(
+                    self.hass, _validate_ogg, path, native_opus, ogg_policy
+                )
+                if not ended:
+                    # A stream cut between whole pages can still pass every CRC.
+                    # Check both the callback and the exact-message response.
+                    observed = record["metadata"]
+                    sizes = (observed.get("size_bytes"), lookup_size)
+                    if any(n is not None and n != size for n in sizes):
+                        raise MediaError("invalid_media", check=MediaCheck.SIZE)
+                    if observed.get("mime_type") not in (None, mime):
+                        raise MediaError("invalid_media", check=MediaCheck.MIME)
             record.update(
                 file=name,
                 size_bytes=size,
@@ -980,27 +1033,27 @@ class MediaManager:
                 raise MediaError("channel_unavailable", retryable=True, http_status=503)
             working = dict(record)
             stored = False
+            ogg_policy = None
             self.store.leases[identifier] = self.store.leases.get(identifier, 0) + 1
             try:
                 async with async_download(self.client, record) as (metadata, chunks):
-                    # This is the sole selector of the inbound compatibility
-                    # policy: trusted callback PTT metadata, exact backend binding,
-                    # supported GOWS readiness, and an Ogg declaration. The byte
-                    # validator still requires actual native Opus and clean EOF.
+                    # Both explicit GOWS audio types qualify. A forward can lose
+                    # its PTT bit. Never infer a classification from MIME alone.
                     ogg_policy = _OggValidationPolicy.STRICT
                     if (
                         record["type"] == "inbound"
                         and record["metadata"]["kind"] == "audio"
-                        and record["metadata"]["voice_note"] is True
+                        and type(record["metadata"].get("voice_note")) is bool
                         and metadata["mime_type"] == "audio/ogg"
                     ):
-                        ogg_policy = _OggValidationPolicy.INBOUND_PTT_COMPLETE_EOF
+                        ogg_policy = _OggValidationPolicy.INBOUND_AUDIO_COMPLETE_EOF
                     await self._store_stream(
                         working,
                         chunks,
                         max_bytes,
                         metadata["mime_type"],
                         ogg_policy=ogg_policy,
+                        lookup_size=metadata.get("size_bytes"),
                     )
                     stored = True
                 await self._validate(record)
@@ -1014,6 +1067,16 @@ class MediaManager:
                         record.pop("file", None)
                         raise
                 stored = False
+            except MediaError as err:
+                if isinstance(err.check, MediaCheck):
+                    stage, reason = err.check.value
+                    _LOGGER.warning(
+                        "Inbound media rejected stage=%s policy=%s reason=%s",
+                        stage,
+                        ogg_policy.name.lower() if ogg_policy else "unselected",
+                        reason,
+                    )
+                raise
             finally:
 
                 async def cleanup_fetch() -> None:
