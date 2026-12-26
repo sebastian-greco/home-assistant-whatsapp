@@ -5,6 +5,8 @@ All notable changes are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-26
+
 ### Added
 
 - Opt in to [outbound delivery receipts](docs/CHANNEL_API.md#outbound-delivery-receipts)
@@ -483,3 +485,4 @@ automatic download defaults. Live HA/WhatsApp verification remains required.
 [1.10.2]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.10.2
 [1.10.3]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.10.3
 [1.10.4]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.10.4
+[1.11.0]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.11.0

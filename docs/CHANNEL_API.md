@@ -181,8 +181,9 @@ outbound observation because it makes no second send attempt.
 
 ## Outbound delivery receipts
 
-Enable **Publish direct message delivery receipts** in connection options
-(default off). This setting works independently of content observations.
+In integration **1.11.0** or newer, open connection options and enable
+**Publish direct message delivery receipts**. This defaults to off and
+works independently of content observations.
 Check `get_channel_capabilities.delivery_receipts` before relying on support.
 It requires a connected, account-bound GOWS 2026.11.1 or newer session and
 successful subscription to `message.ack` on the existing local signed webhook.
