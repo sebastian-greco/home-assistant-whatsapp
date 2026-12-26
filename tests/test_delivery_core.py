@@ -187,7 +187,10 @@ async def test_session_absence_retires_sends_but_network_failure_does_not(
     assert len(events(env)) == int(not missing)
 
 
-async def test_delayed_missing_session_cannot_retire_reconnected_sends(monkeypatch):
+@pytest.mark.parametrize("already_stopped", [False, True])
+async def test_delayed_missing_session_cannot_retire_reconnected_sends(
+    monkeypatch, already_stopped
+):
     env = await setup(monkeypatch)
     pending = asyncio.Event()
     release = asyncio.Event()
@@ -197,10 +200,13 @@ async def test_delayed_missing_session_cannot_retire_reconnected_sends(monkeypat
         await release.wait()
         raise api.WahaSessionNotFoundError("synthetic")
 
+    if already_stopped:
+        await webhook(env, _status("STOPPED"))
     env.client.async_get_session.side_effect = delayed
     refresh = asyncio.create_task(webhook(env, _status("WORKING")))
     await asyncio.wait_for(pending.wait(), 1)
-    await webhook(env, _status("STOPPED"))
+    if not already_stopped:
+        await webhook(env, _status("STOPPED"))
     env.client.async_get_session.side_effect = None
     await webhook(env, _status("WORKING"))
     await _send(env, key="after")

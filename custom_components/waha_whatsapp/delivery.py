@@ -301,6 +301,9 @@ class DeliveryReceipts:
         ):
             self._disconnect()
             return False
+        # A lookup started while offline cannot retire a newly connected send.
+        if not self._connected:
+            self._generation += 1
         self._account = account
         self._connected = True
         return True
