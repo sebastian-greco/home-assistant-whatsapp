@@ -108,7 +108,7 @@ async def async_send_poll_to_conversation(
             # Both private mappings must be durable before reporting success.
             # A failure after sending is uncertain and cannot trigger a resend.
             token = await runtime.channel_registry.async_remember_message(
-                result.id, conversation_id
+                result.id, conversation_id, reuse_outbound=True
             )
             await runtime.poll_manager.async_register_poll(
                 result.id,

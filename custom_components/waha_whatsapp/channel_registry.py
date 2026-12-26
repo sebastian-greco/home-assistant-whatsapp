@@ -344,6 +344,7 @@ class ChannelRegistry:
         incoming_binding: str | None = None,
         incoming_participant: str | None = None,
         incoming_read_id: str | None = None,
+        reuse_outbound: bool = False,
     ) -> str:
         """Keep a WAHA ID privately for bounded quoted replies/reactions."""
         self._require_writable()
@@ -353,6 +354,15 @@ class ChannelRegistry:
         token = self.message_token(raw_id)
         async with self._lock:
             self._require_writable()
+            # Application poll registration can queue behind a slow observer
+            # write. Reuse its exact committed mapping under the same lock so
+            # a second write never hides the token from concurrent receipts.
+            if (
+                reuse_outbound
+                and self.resolve_message(token, conversation_id) == raw_id
+                and self._messages[token].incoming_binding is None
+            ):
+                return token
             previous_messages = self._messages.copy()
             previous_events = self._events.copy()
             self._pending_message_tokens.add(token)

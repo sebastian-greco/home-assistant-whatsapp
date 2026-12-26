@@ -116,7 +116,10 @@ Keep these features on the mobile path or in your own router:
 
 - Companion App tags, replacement, clearing, persistence, or sticky behavior;
 - Android notification channels, TTL, importance, or iOS interruption levels;
-- delivery acknowledgement, automatic resend, or automatic fallback.
+- guaranteed delivery, automatic resend, or automatic fallback.
+
+[Direct delivery receipts](CHANNEL_API.md#outbound-delivery-receipts) are
+optional, best-effort status observations. Missing receipts are inconclusive.
 
 Keep Alarmo and other safety-critical notifications on the Companion App as a
 tested fallback even if they are also copied to WhatsApp. A mobile

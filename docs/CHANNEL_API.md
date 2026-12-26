@@ -74,7 +74,7 @@ group before reporting group capability:
   "poll_selection_replay": true,
   "general_groups": true,
   "mentions": true,
-  "delivery_receipts": false,
+  "delivery_receipts": true,
   "message_changes": false,
   "media_retrieval": false,
   "media_send": false,
@@ -112,8 +112,9 @@ active GOWS session meets its version requirement; see the
 [activity API](ACTIVITY_API.md).
 `application_polls` requires a connected account and available send storage.
 `poll_selection_replay` covers the [saved application selections](#application-poll-selections)
-even when new sends are unavailable. General event replay, delivery/ack receipt
-events, edits/deletions and manual-account observations remain unavailable.
+even when new sends are unavailable. The optional [outbound delivery receipts](#outbound-delivery-receipts)
+flag applies only to configured individual contacts. General event replay,
+edits/deletions and manual-account observations remain unavailable.
 The explicit `mark_read` operation does not
 add delivery or receipt events. An accepted send does not establish delivery
 or read status.
@@ -169,14 +170,92 @@ and observation gaps rather than invent a confirmed sent message.
 `origin` is `automation`, `application`, `human`, or `unknown`. Notify and
 `send_poll` use `automation`. Application polls use `application`. Replies
 default to `unknown` and accept caller metadata. It is attribution, never authorization or verified human identity.
-`fromMe` callbacks remain rejected. This does not observe messages sent
-manually using the linked account.
+Inbound message callbacks with `fromMe: true` remain rejected. Manual sends
+from the linked account remain outside this channel.
 
 Observation/tracking failures cannot convert a successful send into a failure
 or submit it again. There is no external observer callback or dependency on a
 consumer being online. Bus publication remains best effort; it is not a
 durable inbox. A replay of a keyed service request publishes no second
 outbound observation because it makes no second send attempt.
+
+## Outbound delivery receipts
+
+Enable **Publish direct message delivery receipts** in connection options
+(default off). This setting works independently of content observations.
+Check `get_channel_capabilities.delivery_receipts` before relying on support.
+It requires a connected, account-bound GOWS 2026.11.1 or newer session and
+successful subscription to `message.ack` on the existing local signed webhook.
+Other engines, older versions and unavailable subscriptions leave the flag
+false. Existing actions, responses, typing and incoming `mark_conversation_read`
+are unchanged. There is no new send parameter or public webhook.
+
+Listen for `waha_whatsapp_event` with `type: message.delivery` **before** sending.
+For example, after a keyed send returns `status: accepted` and
+`message_id: msg_example`, an independent receipt might look like this.
+
+```json
+{
+  "schema_version": 1,
+  "event_id": "evt_delivery_example",
+  "type": "message.delivery",
+  "config_entry_id": "entry_example",
+  "conversation_id": "direct_example",
+  "conversation_type": "direct",
+  "occurred_at": "2030-01-02T10:00:02+00:00",
+  "client_request_id": "request_example",
+  "status": "delivered",
+  "message": {"id": "msg_example"}
+}
+```
+
+For `send_to_conversation`, `send_poll_to_conversation` and
+`send_media_to_conversation`, join on connection, conversation and
+`message.id` matching the response's opaque `message_id`. The legacy
+`send_poll` response uses a provider ID and notify has no such response.
+For those paths, an enabled `message.outbound` observation carries the
+matching opaque ID. An early receipt can precede the service response.
+Use `client_request_id` as additional correlation when present (null for
+unkeyed sends). Keep request IDs opaque and free of private data. No message
+text, attachments, poll choices, provider identifiers or error detail are
+included. `occurred_at` is the integration's observation time in UTC, not
+an exact time of delivery or reading.
+
+| Provider acknowledgment | Event status | Meaning |
+| --- | --- | --- |
+| Missing, unknown or pending (0) | No update | Delivery remains unknown without stronger evidence |
+| SERVER (1) | `server` | Explicit provider server acknowledgment |
+| ERROR (-1) | `error` | Provider reported an error |
+| DEVICE (2) | `delivered` | Recipient device acknowledgment |
+| READ (3) or PLAYED (4) | `read` | Provider reported reading or playback |
+
+Keep the strongest status in table order. Intermediate stages can be skipped.
+For example, a device receipt supersedes an earlier error and a late error
+cannot erase a read. Duplicate or weaker updates produce no event. A read
+does not establish human understanding or authorize any action.
+HTTP acceptance never implies a server receipt. The
+[WAHA event contract](https://waha.devlike.pro/docs/how-to/events/#messageack)
+defines SERVER, but the bundled GOWS 2026.11.1
+[receipt mapping](https://github.com/devlikeapro/waha/blob/2026.11.1/src/core/engines/gows/session.gows.core.ts#L3203-L3250)
+does not emit it and its
+[send response](https://github.com/devlikeapro/waha/blob/2026.11.1/src/core/engines/gows/session.gows.core.ts#L1308-L1320)
+does not report it. Do not wait for every stage.
+
+Only new tracked sends to still-configured individual contacts are eligible,
+including notify, text, poll and media sends with a usable message ID.
+The integration verifies outbound direction, session, send identity and
+recipient route. LID aliases require a verified WAHA mapping. Manual messages,
+arbitrary-phone `send_message`, guest routes and groups are excluded.
+A poll delivery receipt is independent of any vote.
+
+Correlation is best effort, in memory for up to seven days and 2,048 messages
+per connection, subject to earlier eviction and quote tracking availability.
+Up to 128 simultaneous attempts can each hold eight early receipt IDs.
+A verified change of account disables tracking until the entry reloads.
+Restart, reload, disconnection, missing callbacks, privacy settings and tracking
+failures can leave gaps. No history is replayed. Keep the last confirmed state
+or `unknown` when no receipt is available. Do not infer failed delivery from
+silence, resend automatically, or reset delivery when replaying a keyed send.
 
 ## Correlated text sends
 
@@ -377,7 +456,7 @@ Each general-group callback follows the existing signed, local-only,
 session-checked webhook. Only enabled configured groups are accepted. The
 one-hour stale/five-minute future checks and `fromMe` rejection remain.
 Events can arrive out of order; occurrence times are preserved and consumers
-own ordering. No delivery-status callbacks are ingested in this release.
+own ordering. Group delivery receipts are not ingested.
 The group destination is the top-level route; the sender is a separate
 participant. For example:
 
