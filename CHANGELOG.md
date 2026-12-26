@@ -5,6 +5,20 @@ All notable changes are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-26
+
+### Fixed
+
+- Retrieve [inbound Ogg/Opus audio](docs/MEDIA_API.md#inbound-voice-notes-and-forwarded-audio-without-an-eos-flag)
+  when GOWS reports ordinary audio, including forwards, and the stream ends
+  on a complete page and packet without the end-of-stream flag. Preserve the
+  original bytes and `voice_note` value.
+- For both voice notes and ordinary audio with this ending, reject size
+  mismatches against either the event or the message lookup. Local warnings
+  identify failed checks without message details.
+
+This patch updates only the HACS integration. The WAHA HAOS app stays at 0.2.6.
+
 ## [1.11.0] - 2026-12-26
 
 ### Added
@@ -13,13 +27,6 @@ All notable changes are documented here. This project follows
   for configured individual contacts on GOWS 2026.11.1 or newer. The
   content-free `message.delivery` event uses the send's existing opaque ID.
   HTTP acceptance and incoming read controls keep their current behavior.
-
-### Fixed
-
-- Retrieve complete inbound Ogg/Opus recordings without a final EOS flag
-  when GOWS classifies them as ordinary audio, including forwards. Preserve
-  the original bytes and voice-note classification. Log the failing media
-  check locally without including private message details.
 
 ## [1.10.5] - 2026-12-23
 
@@ -492,3 +499,6 @@ automatic download defaults. Live HA/WhatsApp verification remains required.
 [1.10.2]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.10.2
 [1.10.3]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.10.3
 [1.10.4]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.10.4
+[1.10.5]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.10.5
+[1.11.0]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.11.0
+[1.11.1]: https://github.com/sebastian-greco/home-assistant-whatsapp/releases/tag/v1.11.1
