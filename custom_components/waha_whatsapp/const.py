@@ -23,6 +23,7 @@ CONF_RECIPIENT: Final = "recipient"
 CONF_ADDON_SLUG: Final = "addon_slug"
 CONF_WEBHOOK_ID: Final = "webhook_id"
 CONF_WEBHOOK_SECRET: Final = "webhook_secret"
+CONF_DELIVERY_RECEIPTS_ENABLED: Final = "delivery_receipts_enabled"
 CONF_OUTBOUND_OBSERVATIONS_ENABLED: Final = "outbound_observations_enabled"
 CONF_OBSERVATION_CONTENT_REDACTED: Final = "observation_content_redacted"
 

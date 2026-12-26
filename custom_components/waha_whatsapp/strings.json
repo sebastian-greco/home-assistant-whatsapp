@@ -191,6 +191,7 @@
           "guest_group_enabled": "Enable managed guest group",
           "guest_group_excluded_admin_user_ids": "Administrators to exclude",
           "guest_group_name": "Group name",
+          "delivery_receipts_enabled": "Publish direct message delivery receipts",
           "outbound_observations_enabled": "Publish outbound communication observations",
           "guest_group_observation_content_redacted": "Redact managed guest-group observed content",
           "media_enabled": "Enable authenticated media transport"
@@ -199,6 +200,7 @@
           "guest_group_enabled": "Off by default. Enabling starts a separate confirmation step before any group provisioning can begin.",
           "guest_group_excluded_admin_user_ids": "Explicitly exclude each unmapped administrator you do not want to add. You can instead map them to a Person and a WhatsApp recipient, then reopen this form.",
           "guest_group_name": "Name for the one WhatsApp guest group managed by this connection.",
+          "delivery_receipts_enabled": "Off by default. Publish content-free delivery and read updates for messages sent to configured individual recipients. Requires WAHA GOWS 2026.11.1 or newer.",
           "outbound_observations_enabled": "Off by default. Publish the actual recipient-scoped content and outcome of configured sends on the WAHA event bus. Use recipient redaction for sensitive content.",
           "guest_group_observation_content_redacted": "When outbound observations are enabled, publish content-free markers for managed guest-group notifications and replies.",
           "media_enabled": "Off by default. Allow active Home Assistant administrators to retrieve and stage bounded attachments for configured conversations. Automatic WAHA event downloads can remain disabled."

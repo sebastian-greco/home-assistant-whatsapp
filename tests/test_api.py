@@ -727,3 +727,33 @@ async def test_refresh_groups_requires_explicit_confirmation(body):
     client = make_client(FakeSession(FakeResponse(200, body)))
     with pytest.raises(api.WahaResponseError, match="group refresh"):
         await client.async_refresh_groups()
+
+
+async def test_delivery_webhook_opt_in_and_removal_preserve_other_subscriptions():
+    """An existing signed hook is upgraded once and downgraded on opt-out."""
+    url = "http://example.invalid/receipt"
+    other = {"url": "http://example.invalid/other", "events": ["message.ack"]}
+    session = FakeSession(
+        FakeResponse(200, {"config": {"webhooks": [other]}}), FakeResponse(200, {})
+    )
+    client = make_client(session)
+    assert await client.async_ensure_webhook(
+        url, "example", group_events=True, delivery_receipts=True
+    )
+    enabled = session.requests[-1]["json"]
+    hooks = enabled["config"]["webhooks"]
+    assert hooks[0] == other
+    assert "message.ack" in hooks[1]["events"]
+    assert "group.v2.participants" in hooks[1]["events"]
+    session.responses.extend(
+        [FakeResponse(200, enabled), FakeResponse(200, enabled), FakeResponse(200, {})]
+    )
+    assert not await client.async_ensure_webhook(
+        url, "example", group_events=True, delivery_receipts=True
+    )
+    assert await client.async_ensure_webhook(url, "example", group_events=True)
+    reverted = session.requests[-1]["json"]["config"]["webhooks"]
+    assert reverted[0] == other
+    assert reverted[1]["events"] == [
+        event for event in hooks[1]["events"] if event != "message.ack"
+    ]

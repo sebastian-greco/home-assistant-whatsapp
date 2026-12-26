@@ -52,6 +52,7 @@ from .api import (
     WahaResponseError,
     WahaServer,
     WahaSession,
+    WahaSessionNotFoundError,
 )
 from .channel_registry import ChannelRegistry
 from .commands import CommandRegistry, CommandRegistryError
@@ -71,6 +72,7 @@ from .const import (
     ATTR_TO,
     CONF_ADDON_SLUG,
     CONF_API_URL,
+    CONF_DELIVERY_RECEIPTS_ENABLED,
     CONF_GUEST_GROUP_ENABLED,
     CONF_OBSERVATION_CONTENT_REDACTED,
     CONF_PERSON_ENTITY_ID,
@@ -93,6 +95,7 @@ from .const import (
     SERVICE_UNREGISTER_COMMAND,
 )
 from .correlated import CorrelatedSendError, CorrelatedSendManager
+from .delivery import DeliveryReceipts
 from .general_group_inbound import WahaGeneralGroupInboundManager
 from .general_groups import GeneralGroupError, GeneralGroupManager
 from .guest_inbound import WahaGuestInboundManager
@@ -123,6 +126,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.NOTIFY]
 CONF_CONFIG_ENTRY_ID = "config_entry_id"
+MIN_RECEIPT_GOWS_VERSION = (2026, 11, 1)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -545,6 +549,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: WahaConfigEntry) -> bool
     webhook_id = entry.data[CONF_WEBHOOK_ID]
     guest_events_requested = entry.options.get(CONF_GUEST_GROUP_ENABLED) is True
     guest_events_capable = guest_events_requested and _supports_guest_webhooks(server)
+    receipts_requested = entry.options.get(
+        CONF_DELIVERY_RECEIPTS_ENABLED
+    ) is True and _supports_gows(server, MIN_RECEIPT_GOWS_VERSION)
     guest_callbacks_ready = False
     activity_manager = None
     webhook.async_register(
@@ -563,18 +570,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: WahaConfigEntry) -> bool
             request,
             general_group_inbound=general_group_inbound,
             activity_manager=activity_manager,
+            delivery_receipts=outbound_observer.delivery_receipts,
         ),
         local_only=True,
     )
     try:
         webhook_url = _webhook_url(hass, entry, webhook_id)
-        guest_events_subscribed = await _async_ensure_channel_webhook(
+        subscriptions = await _async_ensure_channel_webhook(
             client,
             webhook_url,
             entry.data[CONF_WEBHOOK_SECRET],
             group_events=guest_events_capable,
+            delivery_receipts=receipts_requested,
             supervisor=CONF_ADDON_SLUG in entry.data,
         )
+        guest_events_subscribed, receipts_subscribed = subscriptions
         guest_webhook_failure = guest_events_capable and not guest_events_subscribed
     except WahaError as err:
         webhook.async_unregister(hass, webhook_id)
@@ -625,6 +635,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: WahaConfigEntry) -> bool
         general_group_inbound,
         media_manager,
     )
+    if receipts_subscribed:
+        outbound_observer.delivery_receipts = DeliveryReceipts(
+            hass, entry, channel_registry, session
+        )
     activity_manager = ActivityManager(hass, entry)
     entry.runtime_data.activity_manager = activity_manager
     entry.async_on_unload(
@@ -1053,9 +1067,15 @@ async def _async_handle_get_channel_capabilities(call: ServiceCall) -> ServiceRe
     """Describe this active connection without exposing private transport state."""
     entry = _loaded_entry(call.hass, call.data[CONF_CONFIG_ENTRY_ID])
     runtime = entry.runtime_data
+    receipts = None
+    receipt_generation = None
+    receipt_support = False
     observation_enabled = False
     observation_health = "unavailable"
     try:
+        receipts = getattr(runtime.outbound_observer, "delivery_receipts", None)
+        if receipts is not None:
+            receipt_generation = receipts.generation
         observation_enabled = runtime.outbound_observer.enabled
         observation_health = runtime.outbound_observer.health
     except Exception:
@@ -1065,9 +1085,20 @@ async def _async_handle_get_channel_capabilities(call: ServiceCall) -> ServiceRe
         server = await runtime.client.async_get_server()
         session = await runtime.client.async_get_session()
         connected = session.status == "WORKING" and bool(session.account_id)
-    except WahaError:
+    except WahaError as err:
+        if receipts is not None and isinstance(err, WahaSessionNotFoundError):
+            receipts.available(None, generation=receipt_generation)
         server = runtime.server
         connected = False
+    else:
+        if receipts is not None:
+            # Even a successful STOPPED lookup must retire earlier sends.
+            if _supports_gows(server, MIN_RECEIPT_GOWS_VERSION):
+                receipt_support = receipts.available(
+                    session, generation=receipt_generation
+                )
+            else:
+                receipts.stop()
 
     groups_ready = False
     if connected and _supports_guest_webhooks(server):
@@ -1092,7 +1123,7 @@ async def _async_handle_get_channel_capabilities(call: ServiceCall) -> ServiceRe
         and runtime.correlated_sends.persistence_available,
         "general_groups": groups_ready,
         "mentions": groups_ready,
-        "delivery_receipts": False,
+        "delivery_receipts": receipt_support,
         "message_changes": False,
         "media_retrieval": False,
         "transport_replay": False,
@@ -1398,12 +1429,21 @@ def _webhook_url(hass: HomeAssistant, entry: WahaConfigEntry, webhook_id: str) -
 
 def _supports_guest_webhooks(server: WahaServer) -> bool:
     """Keep older external WAHA servers' direct/poll webhooks unchanged."""
-    if not isinstance(server.engine, str) or server.engine.upper() != "GOWS":
+    return _supports_gows(server, MIN_GOWS_VERSION)
+
+
+def _supports_gows(server: WahaServer, minimum: tuple[int, int, int]) -> bool:
+    """Check a feature's minimum engine version, including HAOS builds."""
+    if (
+        not isinstance(server.engine, str)
+        or server.engine.upper() != "GOWS"
+        or not isinstance(server.version, str)
+    ):
         return False
     match = re.fullmatch(
         r"(\d{4})\.(\d{1,2})\.(\d+)(?:\+[0-9A-Za-z.-]+)?", server.version
     )
-    return bool(match and tuple(map(int, match.groups())) >= MIN_GOWS_VERSION)
+    return bool(match and tuple(map(int, match.groups())) >= minimum)
 
 
 async def _async_ensure_channel_webhook(
@@ -1412,23 +1452,30 @@ async def _async_ensure_channel_webhook(
     hmac_key: str,
     *,
     group_events: bool = False,
+    delivery_receipts: bool = False,
     supervisor: bool = False,
-) -> bool:
-    """Subscribe optional group events without disrupting the existing channel."""
-    if group_events:
-        try:
-            await client.async_ensure_webhook(
-                url, hmac_key, group_events=True, supervisor=supervisor
-            )
-        except WahaError:
-            _LOGGER.warning(
-                "WAHA guest webhook events were unavailable; "
-                "individual notifications and polls remain enabled"
-            )
-        else:
-            return True
-    await client.async_ensure_webhook(url, hmac_key, supervisor=supervisor)
-    return False
+) -> tuple[bool, bool]:
+    """Prefer existing guest events if optional subscriptions conflict."""
+    for groups in [True, False] if group_events else [False]:
+        for receipts in [True, False] if delivery_receipts else [False]:
+            try:
+                await client.async_ensure_webhook(
+                    url,
+                    hmac_key,
+                    group_events=groups,
+                    delivery_receipts=receipts,
+                    supervisor=supervisor,
+                )
+            except WahaError:
+                if not groups and not receipts:
+                    raise
+                continue
+            if group_events and not groups:
+                _LOGGER.warning("WAHA guest webhook events were unavailable")
+            if delivery_receipts and not receipts:
+                _LOGGER.warning("WAHA delivery receipts were unavailable")
+            return groups, receipts
+    raise AssertionError("Missing baseline webhook attempt")
 
 
 async def _async_handle_waha_webhook(
@@ -1443,6 +1490,7 @@ async def _async_handle_waha_webhook(
     *,
     general_group_inbound: WahaGeneralGroupInboundManager | None = None,
     activity_manager: ActivityManager | None = None,
+    delivery_receipts: DeliveryReceipts | None = None,
 ) -> Response:
     """Authenticate and route one internal WAHA event."""
     del hass, webhook_id
@@ -1457,6 +1505,15 @@ async def _async_handle_waha_webhook(
     if payload is None:
         return Response(status=HTTPStatus.BAD_REQUEST)
     event_name = payload.get("event")
+    if delivery_receipts is not None and event_name in (
+        "message.ack",
+        "session.status",
+    ):
+        try:
+            await delivery_receipts.async_handle_payload(payload)
+        except Exception:
+            # Optional observations cannot interrupt existing session handling.
+            _LOGGER.warning("Could not process a WAHA delivery receipt update")
     if event_name == "session.status":
         if activity_manager is not None:
             await activity_manager.async_handle_session_status(payload)
