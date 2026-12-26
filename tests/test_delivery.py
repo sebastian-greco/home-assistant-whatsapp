@@ -354,3 +354,73 @@ async def test_unkeyed_redacted_send_uses_same_opaque_observation_id(monkeypatch
         receipt["message"]["id"] == observation["message"]["id"] == sent["message_id"]
     )
     assert "Rendered reply" not in str(events(env))
+
+
+@pytest.mark.parametrize("slow", [False, True])
+async def test_poll_receipt_during_registration_survives_tracking_write(
+    monkeypatch, slow
+):
+    """Deliver once during the first storage operation after optional tracking."""
+    env = await setup(monkeypatch)
+    first_write = asyncio.Event()
+    release = asyncio.Event()
+    saved = env.store.async_save
+    save_poll = env.manager._store.async_save
+    writes = 0
+    delivered = False
+
+    async def on_registration():
+        nonlocal delivered
+        if not delivered:
+            delivered = True
+            await webhook(env, ack(3, token="POLLONE"))
+
+    async def save_message(data):
+        nonlocal writes
+        writes += 1
+        if writes == 1 and slow:
+            first_write.set()
+            await release.wait()
+        elif writes > 1:
+            await on_registration()
+        await saved(data)
+
+    async def register(data):
+        await on_registration()
+        await save_poll(data)
+
+    env.store.async_save = save_message
+    env.manager._store.async_save = register
+    if slow:
+        # Force the observer deadline before the first disk write finishes.
+        monkeypatch.setattr(
+            load_integration_module("outbound"), "_OBSERVATION_TIMEOUT_SECONDS", 0
+        )
+    task = asyncio.create_task(send(env))
+    if slow:
+        await asyncio.wait_for(first_write.wait(), 1)
+        assert not task.done()
+        release.set()
+    result = await asyncio.wait_for(task, 1)
+    assert [event["status"] for event in events(env)] == ["read"]
+    assert events(env)[0]["message"]["id"] == result["message_id"]
+    assert writes == 1
+    assert env.manager.pending_count == 1
+
+
+async def test_poll_still_saves_mapping_if_observer_write_failed(monkeypatch):
+    env = await setup(monkeypatch)
+    save = env.store.async_save
+
+    async def fail_once(data):
+        env.store.async_save = save
+        raise OSError("synthetic write failure")
+
+    env.store.async_save = fail_once
+    result = await send(env)
+    assert (
+        env.registry.resolve_message(result["message_id"], env.direct)
+        == f"true_{PHONE}_POLLONE"
+    )
+    assert env.manager.pending_count == 1
+    env.client._request.assert_awaited_once()
