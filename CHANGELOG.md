@@ -5,6 +5,13 @@ All notable changes are documented here. This project follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Retrieve complete inbound Ogg/Opus recordings without a final EOS flag
+  when GOWS classifies them as ordinary audio, including forwards. Preserve
+  the original bytes and voice-note classification. Log the failing media
+  check locally without including private message details.
+
 ## [1.10.5] - 2026-12-23
 
 ### Fixed

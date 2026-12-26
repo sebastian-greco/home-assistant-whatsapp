@@ -12,23 +12,34 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from aiohttp import ClientError, ClientTimeout
 
-from .media import CHUNK_BYTES, MAX_BYTES, MediaError, normalized_mime
+from .media import (
+    CHUNK_BYTES,
+    MAX_BYTES,
+    MediaCheck,
+    MediaError,
+    media_metadata,
+    normalized_mime,
+)
 
 MAX_JSON_BYTES = 1024 * 1024
 TIMEOUT = ClientTimeout(total=60, connect=10, sock_connect=10)
 
 
+def _invalid_response(check: MediaCheck) -> MediaError:
+    return MediaError("invalid_media", http_status=502, check=check)
+
+
 def safe_file_url(base_url: str, value: object) -> str:
     """Accept only the configured origin's ordinary authenticated files route."""
     if not isinstance(value, str) or len(value) > 2048 or "\\" in value:
-        raise MediaError("invalid_media", http_status=502)
+        raise _invalid_response(MediaCheck.FILE_URL)
     try:
         original_path = unquote(unquote(urlsplit(value).path))
         if any(part in (".", "..") for part in original_path.split("/")):
-            raise MediaError("invalid_media", http_status=502)
+            raise _invalid_response(MediaCheck.FILE_URL)
         url = urljoin(base_url.rstrip("/") + "/", value)
     except ValueError as err:
-        raise MediaError("invalid_media", http_status=502) from err
+        raise _invalid_response(MediaCheck.FILE_URL) from err
     base, target = urlsplit(base_url), urlsplit(url)
     try:
         same_origin = (target.scheme, target.hostname, target.port) == (
@@ -37,7 +48,7 @@ def safe_file_url(base_url: str, value: object) -> str:
             base.port,
         )
     except ValueError as err:
-        raise MediaError("invalid_media", http_status=502) from err
+        raise _invalid_response(MediaCheck.FILE_URL) from err
     decoded = unquote(unquote(target.path))
     if (
         not same_origin
@@ -52,7 +63,7 @@ def safe_file_url(base_url: str, value: object) -> str:
             for part in decoded.removeprefix("/api/files/").split("/")
         )
     ):
-        raise MediaError("invalid_media", http_status=502)
+        raise _invalid_response(MediaCheck.FILE_URL)
     return url
 
 
@@ -72,7 +83,7 @@ def _status(status: int) -> None:
 def _identity_encoding(response: Any) -> None:
     encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
     if encoding not in ("", "identity"):
-        raise MediaError("invalid_media", http_status=502)
+        raise _invalid_response(MediaCheck.ENCODING)
 
 
 @asynccontextmanager
@@ -112,16 +123,16 @@ async def async_download(
                     response.content_length is not None
                     and response.content_length > MAX_JSON_BYTES
                 ):
-                    raise MediaError("invalid_media", http_status=502)
+                    raise _invalid_response(MediaCheck.METADATA_SIZE)
                 body = bytearray()
                 async for chunk in response.content.iter_chunked(CHUNK_BYTES):
                     body.extend(chunk)
                     if len(body) > MAX_JSON_BYTES:
-                        raise MediaError("invalid_media", http_status=502)
+                        raise _invalid_response(MediaCheck.METADATA_SIZE)
                 try:
                     message = json.loads(body)
                 except (ValueError, UnicodeDecodeError) as err:
-                    raise MediaError("invalid_media", http_status=502) from err
+                    raise _invalid_response(MediaCheck.METADATA_JSON) from err
             if (
                 not isinstance(message, dict)
                 or message.get("id") != record["raw_message_id"]
@@ -129,9 +140,9 @@ async def async_download(
                 or message.get("chatId", message.get("from")) != record["raw_chat_id"]
                 or message.get("fromMe") is not False
             ):
-                raise MediaError("invalid_media", http_status=502)
+                raise _invalid_response(MediaCheck.MESSAGE)
             if message.get("from") != record.get("raw_from", record["raw_chat_id"]):
-                raise MediaError("invalid_media", http_status=502)
+                raise _invalid_response(MediaCheck.SENDER)
             original_participant = record.get("raw_participant")
             if (
                 original_participant is not None
@@ -143,7 +154,7 @@ async def async_download(
                 )
                 != original_participant
             ):
-                raise MediaError("invalid_media", http_status=502)
+                raise _invalid_response(MediaCheck.PARTICIPANT)
             media = message.get("media")
             if message.get("hasMedia") is not True or not isinstance(media, dict):
                 raise MediaError("media_not_found", http_status=404)
@@ -170,7 +181,11 @@ async def async_download(
                     and response.content_length > MAX_BYTES
                 ):
                     raise MediaError("media_too_large", http_status=413)
-                yield {"mime_type": mime}, response.content.iter_chunked(CHUNK_BYTES)
+                metadata = {
+                    "mime_type": mime,
+                    "size_bytes": media_metadata(message)["size_bytes"],
+                }
+                yield metadata, response.content.iter_chunked(CHUNK_BYTES)
     except TimeoutError as err:
         raise MediaError("transport_failure", retryable=True, http_status=504) from err
     except (ClientError, OSError) as err:

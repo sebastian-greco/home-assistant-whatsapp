@@ -1,11 +1,30 @@
 # Inbound voice-note EOF compatibility fix
 
-Integration 1.8.1 fixed a transport rejection in 1.8.0. The tests below
+Integration 1.8.1 fixed a transport rejection in 1.8.0. The original tests
 used app 0.2.4 and GOWS 2026.9.1. For current requirements, see the
 [media guide](MEDIA_API.md#enablement-and-requirements).
 There are no new credentials, public fields, services, options or dependencies.
 
-## Cause and bounded change
+## Forwarded audio after 1.10.5
+
+In 1.10.5, the same synthetic Ogg/Opus bytes without EOS passed retrieval
+as GOWS `ptt` and failed as `audio` at the final EOS check. With EOS both
+passed. This reproduces a failure mode for forwarded recordings. The generic
+`invalid_media` response alone cannot identify the cause of an earlier failure.
+
+The [current retrieval policy](MEDIA_API.md#inbound-voice-notes-and-forwarded-audio-without-an-eos-flag)
+accepts complete inbound Opus for both explicit classifications. The HTTP
+regression exercises all four combinations, including a cached lookup and
+byte-for-byte download. Downstream decoders still receive the original
+stream, including any missing EOS flag.
+
+For a decoder test, use the [synthetic silence with EOS](examples/media-fixtures/synthetic-voice-note.ogg)
+and [its counterpart without EOS](examples/media-fixtures/synthetic-voice-note-no-eos.ogg).
+Both files are 474 bytes. In a local FFmpeg check, decoding to 16 kHz mono
+produced 2,880 samples with EOS and 3,096 without it. Final trimming can
+vary with the decoder and recording. Check duration on the decoded samples.
+
+## Original 1.8.1 change
 
 The reported recording passed exact-message retrieval, route bindings, MIME,
 Ogg page framing, CRCs and packet completeness. The final EOS flag was absent.
@@ -15,12 +34,12 @@ so retrieval ended with `invalid_media` before the consumer received a file.
 [RFC 7845 §3](https://www.rfc-editor.org/rfc/rfc7845.html#section-3) anticipates
 streams lacking a final EOS page and prohibits decoding incomplete trailing
 packets. This fix accepts the narrower case of complete pages and packets only.
-The compatibility policy is private, strict by default, and selected solely for
-authenticated, exactly bound incoming GOWS PTT that is verified Ogg/Opus.
+The 1.8.1 compatibility policy applied only to authenticated, exactly bound
+incoming GOWS PTT with verified Ogg/Opus.
 
-Uploads, ordinary/unknown audio and outbound native voice keep the strict EOS
-requirement. Framing, sequence, serial, continuation, CRC, codec-header, stream
-and resource checks remain enforced. Nothing sets an EOS bit, remuxes, repairs
+Uploads, ordinary/unknown audio and outbound native voice kept the strict EOS
+requirement in 1.8.1. Framing, sequence, serial, continuation, CRC, codec-header,
+stream and resource checks remain enforced. Nothing sets an EOS bit, remuxes, repairs
 or transcribes the recording. A packet-complete EOF is not a claim that an
 entire sentence was recorded.
 
@@ -89,7 +108,8 @@ test listeners; they made no connection to a live HA or WhatsApp session.
    [current app upgrade instructions](../waha/DOCS.md#upgrade-the-app)
    if WhatsApp rejects the bundled client.
 3. Verify scoped `get_media` and the authenticated binary GET using a fresh
-   observed voice note, including matching size/digest. References from an
+   voice note and a forward. Check each download against its own size and
+   digest, and confirm the consumer can decode both. References from an
    earlier failure may already have reached their fixed one-hour expiry.
 4. Have the owner send one fresh WhatsApp voice note and receive a contextual
    reply through the existing consumer/egress path.

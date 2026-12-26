@@ -1,5 +1,6 @@
 """Exercise actual service handlers and effective discovery with HA boundaries."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -85,6 +86,43 @@ async def test_get_media_forwards_exact_binding_and_tightened_ceiling(monkeypatc
     env.manager.async_get_media.assert_awaited_once_with(
         env.direct, "msg_example", "att_example", 1000
     )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "reason"),
+    [
+        ({"id": "different-message"}, "message_binding"),
+        ({"from": "other@c.us", "chatId": "111@c.us"}, "sender_binding"),
+        (
+            {"media": {"mimetype": "audio/ogg", "url": "https://private.invalid/"}},
+            "unsafe_file_url",
+        ),
+    ],
+)
+async def test_get_media_reports_backend_check_only_in_redacted_log(
+    tmp_path, monkeypatch, caplog, overrides, reason
+):
+    from .test_media_backend import Response, client
+    from .test_media_core import manager, payload
+
+    env = await _services(monkeypatch)
+    transport = await manager(tmp_path)
+    env.entry.runtime_data.media_manager = transport
+    incoming = payload(info="audio")
+    transport.client = client(Response(json.dumps(incoming | overrides).encode()))
+    (attachment,) = await transport.async_observe(incoming, "msg_example", env.direct)
+    env.call.data["attachment_id"] = attachment["attachment_id"]
+    result = await env.handlers["_async_handle_get_media"](env.call)
+    assert result == {
+        "status": "failed",
+        "error": {"code": "invalid_media", "retryable": False},
+    }
+    assert caplog.messages == [
+        f"Inbound media rejected stage=backend policy=unselected reason={reason}"
+    ]
+    assert caplog.records[0].exc_info is None
+    assert len(transport.client._session.calls) == 1
+    assert not list(transport.store.path.glob("*.bin"))
 
 
 @pytest.mark.parametrize(

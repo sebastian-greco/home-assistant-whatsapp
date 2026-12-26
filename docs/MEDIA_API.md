@@ -410,26 +410,36 @@ signatures and declared/sniffed MIME mismatches are rejected. MIME allowlist:
 `audio/ogg`, `audio/mpeg`, `audio/mp4`, `audio/wav`, `audio/flac`,
 `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `application/pdf`.
 
-### Inbound voice notes without an EOS page
+### Inbound voice notes and forwarded audio without an EOS flag
 
-Some GOWS PTT recordings end after a complete Ogg page and complete audio
-packet without setting the final end-of-stream (EOS) flag. Integration 1.8.0
-rejected these as `invalid_media` before returning bytes to the consumer.
-Integration 1.8.1 permits this case only on authenticated, exactly bound inbound
-PTT retrieval when the recording is verified Ogg/Opus. This follows the
-missing-EOS case anticipated by [RFC 7845 §3](https://www.rfc-editor.org/rfc/rfc7845.html#section-3).
+Some WhatsApp recordings end after a complete Ogg page and audio packet
+without setting the final end-of-stream (EOS) flag. A forward may arrive as
+ordinary audio. The integration accepts this ending for authenticated,
+exactly bound inbound GOWS `ptt` and `audio` messages when the backend
+declares `audio/ogg` and the bytes pass native Opus validation. The original
+event's MIME type, if present, and any byte counts reported by the event or
+the exact-message lookup must match the downloaded file. See
+[RFC 7845 §3](https://www.rfc-editor.org/rfc/rfc7845.html#section-3).
 
 Every framing, lacing, CRC, stream identity, sequence, continuation, codec
 header and resource check still applies. Partial pages/packets, invalid
 headers, empty streams, chaining and data after an explicit EOS remain errors.
-The file is neither rewritten nor remuxed: original size and SHA-256 are
-preserved. A clean packet boundary does not prove a complete spoken sentence.
+The download preserves the original bytes, size, SHA-256 and `voice_note`
+classification. An `audio` message still has `voice_note: false`, which by
+itself says nothing about whether it was forwarded. Consumers that decode
+audio should test both [synthetic Ogg files](examples/media-fixtures/) and
+enforce their own decoded duration limits. A clean packet boundary cannot
+prove that a recording captured a complete sentence.
 
-The internal policy remains strict by default. Ordinary audio, unknown PTT
-classification, uploads and outbound native voice still require EOS. No action,
-multipart field or connection option can enable the compatibility policy.
-The fix did not change GOWS requirements or automatic-download settings.
-See the [fix validation and update steps](VOICE_EOF_FIX.md).
+Unknown classifications, non-Opus Ogg, uploads and outbound voice staging
+still require EOS. No action, multipart field or connection option can enable
+the exception. See the [original PTT fix and verification steps](VOICE_EOF_FIX.md).
+
+If `get_media` returns `invalid_media`, check the integration log for
+`Inbound media rejected`. The warning records only the validation stage,
+policy and reason. For example, `stage=ogg policy=strict reason=missing_eos`
+means the stream reached a clean boundary under the strict policy.
+`policy=unselected` means the backend check failed before policy selection.
 
 Files are under HA's private `.storage/waha_whatsapp_media` directory
 (directory mode `0700`, files `0600`). The global budgets are 25 MiB per
