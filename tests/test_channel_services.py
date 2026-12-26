@@ -90,6 +90,7 @@ def _handlers():
         HomeAssistantError=FrameworkError,
         WahaConfigEntry=SimpleNamespace,
         WahaError=api.WahaError,
+        WahaSessionNotFoundError=api.WahaSessionNotFoundError,
         CorrelatedSendError=correlated.CorrelatedSendError,
         GeneralGroupError=groups.GeneralGroupError,
         async_send_observed=outbound.async_send_observed,

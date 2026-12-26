@@ -2,11 +2,12 @@
 
 import asyncio
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
 from .test_application_poll_roundtrip import LID, PHONE, webhook
-from .test_channel_services import _send
+from .test_channel_services import _send, api
 from .test_delivery import ack, delivery, events, setup
 
 
@@ -152,3 +153,58 @@ async def test_optional_bus_failure_allows_stronger_update(monkeypatch):
     await webhook(env, ack(1))
     await webhook(env, ack(3))
     assert [event["status"] for event in events(env)] == ["read"]
+
+
+@pytest.mark.parametrize(
+    "status", ["PASSKEY_REQUIRED", "PASSKEY_CONFIRMATION_REQUIRED"]
+)
+async def test_pairing_retires_old_receipts(monkeypatch, status):
+    env = await setup(monkeypatch)
+    await _send(env, key="before")
+    await webhook(env, _status(status))
+    await webhook(env, ack())
+    assert events(env) == []
+
+
+@pytest.mark.parametrize("source", ["callback", "discovery"])
+@pytest.mark.parametrize("missing", [True, False])
+async def test_session_absence_retires_sends_but_network_failure_does_not(
+    monkeypatch, source, missing
+):
+    env = await setup(monkeypatch)
+    await _send(env, key="before")
+    error = api.WahaSessionNotFoundError if missing else api.WahaConnectionError
+    env.client.async_get_session.side_effect = error("synthetic")
+    if source == "callback":
+        await webhook(env, _status("WORKING"))
+    else:
+        call = SimpleNamespace(
+            hass=env.hass, data={"config_entry_id": env.entry.entry_id}
+        )
+        result = await env.handlers["_async_handle_get_channel_capabilities"](call)
+        assert not result["delivery_receipts"]
+    await webhook(env, ack())
+    assert len(events(env)) == int(not missing)
+
+
+async def test_delayed_missing_session_cannot_retire_reconnected_sends(monkeypatch):
+    env = await setup(monkeypatch)
+    pending = asyncio.Event()
+    release = asyncio.Event()
+
+    async def delayed():
+        pending.set()
+        await release.wait()
+        raise api.WahaSessionNotFoundError("synthetic")
+
+    env.client.async_get_session.side_effect = delayed
+    refresh = asyncio.create_task(webhook(env, _status("WORKING")))
+    await asyncio.wait_for(pending.wait(), 1)
+    await webhook(env, _status("STOPPED"))
+    env.client.async_get_session.side_effect = None
+    await webhook(env, _status("WORKING"))
+    await _send(env, key="after")
+    release.set()
+    await refresh
+    await webhook(env, ack())
+    assert [event["status"] for event in events(env)] == ["delivered"]

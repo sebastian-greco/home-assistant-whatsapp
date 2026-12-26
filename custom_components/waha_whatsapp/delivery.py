@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from .api import WahaMessage, WahaSession
+from .api import WahaMessage, WahaSession, WahaSessionNotFoundError
 from .channel_registry import MAX_TRACKED_MESSAGES, MESSAGE_TTL_SECONDS, ChannelRegistry
 from .const import CONF_DELIVERY_RECEIPTS_ENABLED, CONF_SESSION, EVENT_WAHA_WHATSAPP
 
@@ -30,7 +30,14 @@ _ACKS = {
     3: ("READ", 4),
     4: ("PLAYED", 4),
 }
-_DISCONNECTED = {"STOPPED", "STARTING", "SCAN_QR_CODE", "FAILED"}
+_DISCONNECTED = {
+    "STOPPED",
+    "STARTING",
+    "SCAN_QR_CODE",
+    "PASSKEY_REQUIRED",
+    "PASSKEY_CONFIRMATION_REQUIRED",
+    "FAILED",
+}
 
 
 def _direct_id(value: object) -> str | None:
@@ -104,14 +111,15 @@ class DeliveryReceipts:
         return self._generation
 
     def available(
-        self, session: WahaSession, *, generation: int | None = None
+        self, session: WahaSession | None, *, generation: int | None = None
     ) -> bool:
-        """Report live backend support without implying receipt completeness."""
-        if (
-            not self._current()
-            or session.name != self._session
-            or (generation is not None and generation != self._generation)
+        """Reconcile a verified snapshot. None means confirmed session absence."""
+        if not self._current() or (
+            generation is not None and generation != self._generation
         ):
+            return False
+        if session is None:
+            self._disconnect()
             return False
         return self._confirm_account(session)
 
@@ -274,10 +282,12 @@ class DeliveryReceipts:
             self._disconnect()
             return
         generation = self._generation
-        async with asyncio.timeout(_STATUS_CHECK_TIMEOUT):
-            session = await self._entry.runtime_data.client.async_get_session()
-        if generation == self._generation and self._current():
-            self._confirm_account(session)
+        try:
+            async with asyncio.timeout(_STATUS_CHECK_TIMEOUT):
+                session = await self._entry.runtime_data.client.async_get_session()
+        except WahaSessionNotFoundError:
+            session = None
+        self.available(session, generation=generation)
 
     def _confirm_account(self, session: WahaSession) -> bool:
         account = _direct_id(session.account_id)

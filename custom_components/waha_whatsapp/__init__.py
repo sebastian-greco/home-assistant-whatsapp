@@ -52,6 +52,7 @@ from .api import (
     WahaResponseError,
     WahaServer,
     WahaSession,
+    WahaSessionNotFoundError,
 )
 from .channel_registry import ChannelRegistry
 from .commands import CommandRegistry, CommandRegistryError
@@ -1084,7 +1085,9 @@ async def _async_handle_get_channel_capabilities(call: ServiceCall) -> ServiceRe
         server = await runtime.client.async_get_server()
         session = await runtime.client.async_get_session()
         connected = session.status == "WORKING" and bool(session.account_id)
-    except WahaError:
+    except WahaError as err:
+        if receipts is not None and isinstance(err, WahaSessionNotFoundError):
+            receipts.available(None, generation=receipt_generation)
         server = runtime.server
         connected = False
     else:
