@@ -5,6 +5,13 @@ All notable changes are documented here. This project follows
 
 ## [Unreleased]
 
+### Added
+
+- Opt in to [outbound delivery receipts](docs/CHANNEL_API.md#outbound-delivery-receipts)
+  for configured individual contacts on GOWS 2026.11.1 or newer. The
+  content-free `message.delivery` event uses the send's existing opaque ID.
+  HTTP acceptance and incoming read controls keep their current behavior.
+
 ## [1.10.5] - 2026-12-23
 
 ### Fixed

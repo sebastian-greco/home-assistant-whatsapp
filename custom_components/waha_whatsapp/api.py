@@ -257,6 +257,9 @@ class WahaClient:
         if not isinstance(data, dict):
             raise WahaResponseError("WAHA returned invalid LID mapping data")
 
+        # A PN from a different lookup cannot establish ownership of this LID.
+        if "lid" in data and data["lid"] != lid:
+            raise WahaResponseError("WAHA returned a conflicting LID mapping")
         phone_number = data.get("pn")
         if phone_number is None:
             return None
@@ -420,6 +423,7 @@ class WahaClient:
         hmac_key: str,
         *,
         group_events: bool = False,
+        delivery_receipts: bool = False,
         supervisor: bool = False,
     ) -> bool:
         """Add or update our channel webhook without changing unrelated webhooks."""
@@ -449,6 +453,8 @@ class WahaClient:
             "message.reaction",
             "session.status",
         ]
+        if delivery_receipts:
+            events.append("message.ack")
         if group_events:
             events.extend(
                 [

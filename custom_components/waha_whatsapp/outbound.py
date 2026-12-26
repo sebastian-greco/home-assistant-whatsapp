@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from copy import deepcopy
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from .api import (
@@ -20,6 +20,9 @@ from .const import EVENT_WAHA_WHATSAPP
 from .correlated import CorrelatedSendError
 from .general_groups import GeneralGroupError
 from .guest_manager import GuestGroupError
+
+if TYPE_CHECKING:
+    from .delivery import DeliveryAttempt, DeliveryReceipts
 
 _OBSERVATION_TIMEOUT_SECONDS = 2
 _ORIGINS = {"automation", "application", "human", "unknown"}
@@ -39,6 +42,7 @@ class OutboundObserver:
         self._registry = channel_registry
         self._tracking_tasks: set[asyncio.Task[str | None]] = set()
         self._stopping = False
+        self.delivery_receipts: DeliveryReceipts | None = None
         self.observed_count = 0
         self.observation_failure_count = 0
         self.tracking_failure_count = 0
@@ -58,6 +62,8 @@ class OutboundObserver:
         writing through a replacement runtime's private channel state.
         """
         self._stopping = True
+        if self.delivery_receipts is not None:
+            self.delivery_receipts.stop()
         if not self._tracking_tasks:
             return
         drain = asyncio.gather(*self._tracking_tasks, return_exceptions=True)
@@ -105,53 +111,65 @@ class OutboundObserver:
         content_redacted: bool = False,
     ) -> WahaMessage:
         """Send once and publish at most one normalized outcome observation."""
-        try:
-            result = await async_send()
-        except (Exception, asyncio.CancelledError) as err:
-            status = (
-                "failed"
-                if isinstance(
-                    err,
-                    (
-                        WahaRequestError,
-                        WahaAuthenticationError,
-                        WahaSessionNotFoundError,
-                        GeneralGroupError,
-                        GuestGroupError,
-                    ),
+        receipts = self.delivery_receipts
+        attempt = None
+        if receipts is not None:
+            with suppress(Exception):
+                attempt = receipts.begin(
+                    conversation_id, conversation_type, client_request_id
                 )
-                else "unknown"
-            )
-            if isinstance(err, CorrelatedSendError):
-                status = err.status
-            elif isinstance(err, WahaRequestError) and err.status >= 500:
-                status = "unknown"
+        try:
+            try:
+                result = await async_send()
+            except (Exception, asyncio.CancelledError) as err:
+                status = (
+                    "failed"
+                    if isinstance(
+                        err,
+                        (
+                            WahaRequestError,
+                            WahaAuthenticationError,
+                            WahaSessionNotFoundError,
+                            GeneralGroupError,
+                            GuestGroupError,
+                        ),
+                    )
+                    else "unknown"
+                )
+                if isinstance(err, CorrelatedSendError):
+                    status = err.status
+                elif isinstance(err, WahaRequestError) and err.status >= 500:
+                    status = "unknown"
+                await self._async_observe_safely(
+                    conversation_id,
+                    conversation_type,
+                    content,
+                    None,
+                    status,
+                    origin,
+                    client_request_id,
+                    content_redacted,
+                )
+                raise
             await self._async_observe_safely(
                 conversation_id,
                 conversation_type,
                 content,
-                None,
-                status,
+                result,
+                (
+                    "accepted"
+                    if isinstance(result, WahaMessage) and result.outcome == "accepted"
+                    else "unknown"
+                ),
                 origin,
                 client_request_id,
                 content_redacted,
+                attempt,
             )
-            raise
-        await self._async_observe_safely(
-            conversation_id,
-            conversation_type,
-            content,
-            result,
-            (
-                "accepted"
-                if isinstance(result, WahaMessage) and result.outcome == "accepted"
-                else "unknown"
-            ),
-            origin,
-            client_request_id,
-            content_redacted,
-        )
-        return result
+            return result
+        finally:
+            if attempt is not None:
+                receipts.abandon_untracked(attempt)
 
     async def _async_observe_safely(
         self,
@@ -163,6 +181,7 @@ class OutboundObserver:
         origin: str,
         client_request_id: str | None,
         content_redacted: bool,
+        attempt: DeliveryAttempt | None = None,
     ) -> None:
         try:
             await self._async_observe(
@@ -174,6 +193,7 @@ class OutboundObserver:
                 origin,
                 client_request_id,
                 content_redacted,
+                attempt,
             )
         except Exception, asyncio.CancelledError:
             self.observation_failure_count += 1
@@ -188,6 +208,7 @@ class OutboundObserver:
         origin: str,
         client_request_id: str | None,
         content_redacted: bool,
+        attempt: DeliveryAttempt | None = None,
     ) -> None:
         if self._stopping:
             return
@@ -203,6 +224,9 @@ class OutboundObserver:
                 )
                 self._tracking_tasks.add(tracking)
                 tracking.add_done_callback(self._tracking_done)
+                if attempt is not None and (receipts := self.delivery_receipts):
+                    with suppress(Exception):
+                        receipts.track(attempt, result, tracking)
                 async with asyncio.timeout(_OBSERVATION_TIMEOUT_SECONDS):
                     # Optional tracking must not inherit a durable Store's
                     # cancellation drain. Keep the actual disk write supervised

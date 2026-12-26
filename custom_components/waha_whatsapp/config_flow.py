@@ -45,6 +45,7 @@ from .api import (
 from .const import (
     CONF_ADDON_SLUG,
     CONF_API_URL,
+    CONF_DELIVERY_RECEIPTS_ENABLED,
     CONF_GUEST_GROUP_ENABLED,
     CONF_GUEST_GROUP_EVER_ENABLED,
     CONF_GUEST_GROUP_EXCLUDED_ADMIN_USER_IDS,
@@ -393,6 +394,9 @@ class WahaWhatsAppOptionsFlow(OptionsFlow):
                         CONF_GUEST_GROUP_ENABLED: enabled,
                         CONF_GUEST_GROUP_NAME: name or DEFAULT_GUEST_GROUP_NAME,
                         CONF_GUEST_GROUP_EXCLUDED_ADMIN_USER_IDS: sorted(excluded),
+                        CONF_DELIVERY_RECEIPTS_ENABLED: (
+                            user_input.get(CONF_DELIVERY_RECEIPTS_ENABLED) is True
+                        ),
                         "outbound_observations_enabled": (
                             user_input.get("outbound_observations_enabled") is True
                         ),
@@ -595,6 +599,10 @@ def _guest_group_options_schema(
     fields: dict[Any, Any] = {
         vol.Optional(
             "media_enabled", default=options.get("media_enabled", False)
+        ): BooleanSelector(),
+        vol.Optional(
+            CONF_DELIVERY_RECEIPTS_ENABLED,
+            default=options.get(CONF_DELIVERY_RECEIPTS_ENABLED, False),
         ): BooleanSelector(),
         vol.Optional(
             "outbound_observations_enabled",

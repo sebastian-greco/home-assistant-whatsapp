@@ -149,6 +149,7 @@ async def webhook(env, payload, *, secret=SIGNING_KEY, algorithm="sha512"):
         env.hass,
         "synthetic_webhook",
         request,
+        delivery_receipts=env.entry.runtime_data.outbound_observer.delivery_receipts,
     )
 
 

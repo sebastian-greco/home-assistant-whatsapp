@@ -174,6 +174,7 @@ Keep keys, QR codes, webhook URLs, phone numbers and private messages out of rep
 | Move from mobile notifications or Kapso | [Notification migration](docs/NOTIFICATION_MIGRATION.md) |
 | Recognize private slash commands without automatically running actions | [Commands](docs/COMMANDS.md) |
 | Notify guests or reply privately during a stay | [Guest setup](docs/GUEST_GROUPS.md) · [Automations](docs/GUEST_GROUP_AUTOMATIONS.md) · [Events and actions](docs/GUEST_GROUP_API.md) |
+| Track delivery and read status for individual contacts | [Outbound delivery receipts](docs/CHANNEL_API.md#outbound-delivery-receipts) |
 | Discover features, observe sends, track requests or recover application poll votes | [Communication API](docs/CHANNEL_API.md) · [Application polls](docs/CHANNEL_API.md#application-poll-selections) |
 | Send or retrieve voice notes, audio, images and PDFs | [Media API](docs/MEDIA_API.md) · [Live checks](docs/MEDIA_HA_TEST.md) |
 | Mark a message read or show typing | [Activity API](docs/ACTIVITY_API.md) |
