@@ -1,6 +1,7 @@
 {
   "domain": "waha_whatsapp",
   "name": "WAHA WhatsApp",
+  "categories": ["messaging_notifications.chat_apps"],
   "codeowners": ["@sebastian-greco"],
   "config_flow": true,
   "dependencies": ["http"],

@@ -18,6 +18,7 @@ def test_json_metadata_is_valid() -> None:
     english = json.loads((INTEGRATION / "translations" / "en.json").read_text())
 
     assert manifest["domain"] == "waha_whatsapp"
+    assert manifest["categories"] == ["messaging_notifications.chat_apps"]
     assert manifest["config_flow"] is True
     assert (
         manifest["version"]
